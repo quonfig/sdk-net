@@ -1,9 +1,11 @@
 # Changelog
 
-## Unreleased
+## 2.3.0 - 2026-11-30
 
-qf1 secrets (qfg-8seuf.13, spec `project/plans/secrets-qf1-spec.md`). Not released; the version
-number is still to be decided.
+qf1 secrets (qfg-8seuf.13, spec `project/plans/secrets-qf1-spec.md`). The SDK now reads secrets
+stored in the workspace's `secrets/` directory, encrypted with qf1, and decrypts them on read with
+private keys from `QUONFIG_KEYSET*` env vars. Old-format (`decryptWith`) values no longer decrypt.
+Workspaces that store secrets in `secrets/` need Quonfig.Sdk 2.3.0 or newer.
 
 ### Added
 
@@ -29,20 +31,23 @@ number is still to be decided.
 
 ### Changed
 
-- **The `decryptWith` format is no longer read.** A value that still carries `decryptWith` (any
-  non-empty value: a string, a number, a bool, an object or an array; only an absent, `null` or
-  `""` field is ignored) fails with `QuonfigDecryptionException` (message mentions
-  `decryptWith`) instead of being decrypted, also when the value is a secret that would decrypt;
-  it is never returned as a value. The key-config lookup and its cycle guard are removed.
-  Workspaces move their secrets to `secrets/` (qf1) with the CLI.
+- **Old-format (`decryptWith`) values no longer decrypt.** A value that still carries
+  `decryptWith` (any non-empty value: a string, a number, a bool, an object or an array; only an
+  absent, `null` or `""` field is ignored) fails with `QuonfigDecryptionException` (message
+  mentions `decryptWith`) instead of being decrypted, also when the value is a secret that would
+  decrypt; it is never returned as a value, so a read returns your default or throws. The
+  key-config lookup and its cycle guard are removed. Workspaces move their secrets to `secrets/`
+  (qf1) with the CLI. Approved as a minor by Jeff (qfg-8seuf.13, 2026-11-30; prod corpus scan
+  2026-11-30: 0 customer workspaces hold decryptWith values).
 - `Value.DecryptWith` (as produced by `ConfigRowParser.ParseValue`) now holds the raw JSON text of
   a non-string `decryptWith` (for example `1` or `{"a":1}`) where it used to be `null`, so the SDK
   can refuse that value too. A string `decryptWith` is unchanged; an absent, `null` or `""` one is
   still `null`.
-- **Minimum version for secrets.** Older SDK releases do not fail on a secret: over the wire they
-  return the raw `qf1:...` string as the value, and in datadir mode they never read `secrets/`
-  (a secret-only key is missing; a key that also has a `configs/` copy serves the old copy).
-  Every service that reads a secret needs this release or later.
+- **Minimum version for secrets: 2.3.0.** A workspace that stores secrets in `secrets/` needs
+  Quonfig.Sdk 2.3.0 or newer, in both API (delivery) mode and datadir mode. Older SDK releases
+  do not fail on a secret: over the wire they return the raw `qf1:...` string as the value, and
+  in datadir mode they never read `secrets/` (a secret-only key is missing; a key that also has a
+  `configs/` copy serves the old copy). Upgrade every service that reads a secret first.
 - **Dependency: `BouncyCastle.Cryptography` 2.7.0 is now referenced on every target framework**
   (`net8.0` as well as `netstandard2.0`, where it already provided AES-GCM): X25519 is not in the
   .NET base class library. Same package and version as before; `net8.0` keeps the BCL `AesGcm`.

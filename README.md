@@ -21,7 +21,7 @@ dotnet add package Quonfig.Sdk.Serilog
 Or via `<PackageReference>`:
 
 ```xml
-<PackageReference Include="Quonfig.Sdk" Version="2.2.0" />
+<PackageReference Include="Quonfig.Sdk" Version="2.3.0" />
 ```
 
 ## Packages
@@ -109,8 +109,8 @@ read it with `GetString` like any other config; the SDK decrypts it on each read
   (any non-empty value) fails with `QuonfigDecryptionException` instead of being decrypted. In
   datadir mode `secrets/` is read last, so a secret shadows an old `configs/` copy with the same
   key.
-- **Minimum SDK version.** Secrets need an SDK release that reads them (this change or later).
-  An older Quonfig.Sdk does not fail on a secret: over the wire (SSE / HTTP) it returns the raw
+- **Minimum SDK version: 2.3.0.** A workspace that stores secrets in `secrets/` needs
+  Quonfig.Sdk 2.3.0 or newer, in both API (delivery) mode and datadir mode. An older Quonfig.Sdk does not fail on a secret: over the wire (SSE / HTTP) it returns the raw
   `qf1:...` string as the value, and in datadir mode it never reads `secrets/`, so a key that
   exists only in `secrets/` is missing and a key that also has a `configs/` copy serves that old
   copy. Upgrade every service that reads a secret before you rely on it.
