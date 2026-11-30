@@ -2,6 +2,14 @@ using System;
 using System.Text;
 using Quonfig.Sdk.Exceptions;
 
+#if NET8_0_OR_GREATER
+using System.Security.Cryptography;
+#else
+using Org.BouncyCastle.Crypto.Engines;
+using Org.BouncyCastle.Crypto.Modes;
+using Org.BouncyCastle.Crypto.Parameters;
+#endif
+
 namespace Quonfig.Sdk.Crypto;
 
 /// <summary>
@@ -20,7 +28,7 @@ namespace Quonfig.Sdk.Crypto;
 ///
 /// <para>Deprecated: the SDK no longer reads the <c>decryptWith</c> format (a value carrying it
 /// fails to resolve); secrets are qf1 values in the workspace's <c>secrets/</c> directory. This
-/// helper is kept, unused by the SDK, so code calling it keeps compiling.</para>
+/// helper is kept unchanged, unused by the SDK, so code calling it keeps compiling.</para>
 /// </summary>
 [Obsolete("The decryptWith secret format is no longer read by the SDK; secrets are qf1 values in secrets/. AesGcmCompat will be removed in a future major version.")]
 public static class AesGcmCompat
@@ -92,14 +100,36 @@ public static class AesGcmCompat
         }
     }
 
+#if NET8_0_OR_GREATER
     private static byte[] DecryptCore(byte[] key, byte[] iv, byte[] data, byte[] tag)
     {
-        if (!Aes256Gcm.TryOpen(key, iv, Array.Empty<byte>(), data, tag, out var plaintext))
-        {
-            throw new QuonfigDecryptionException("AES-GCM authentication failed");
-        }
+        var plaintext = new byte[data.Length];
+        using var aes = new AesGcm(key, GcmTagBytes);
+        aes.Decrypt(iv, data, tag, plaintext);
         return plaintext;
     }
+#else
+    private static byte[] DecryptCore(byte[] key, byte[] iv, byte[] data, byte[] tag)
+    {
+        // BouncyCastle expects the auth tag appended to the ciphertext rather than passed
+        // separately, mirroring the JCE "AES/GCM/NoPadding" convention sdk-java relies on.
+        var cipher = new GcmBlockCipher(new AesEngine());
+        cipher.Init(forEncryption: false, new AeadParameters(new KeyParameter(key), GcmTagBits, iv));
+
+        byte[] input = new byte[data.Length + tag.Length];
+        Buffer.BlockCopy(data, 0, input, 0, data.Length);
+        Buffer.BlockCopy(tag, 0, input, data.Length, tag.Length);
+
+        byte[] output = new byte[cipher.GetOutputSize(input.Length)];
+        int len = cipher.ProcessBytes(input, 0, input.Length, output, 0);
+        len += cipher.DoFinal(output, len);
+
+        if (len == output.Length) return output;
+        var trimmed = new byte[len];
+        Buffer.BlockCopy(output, 0, trimmed, 0, len);
+        return trimmed;
+    }
+#endif
 
     private static byte[] HexDecode(string hex)
     {

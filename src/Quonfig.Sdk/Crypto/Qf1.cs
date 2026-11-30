@@ -1,10 +1,9 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.RegularExpressions;
+using System.Threading;
 using Org.BouncyCastle.Crypto.Agreement;
 using Org.BouncyCastle.Crypto.Parameters;
 
@@ -97,13 +96,10 @@ internal static class Qf1
     // ASCII "quonfig.com/qf1/X25519" (spec 5.1).
     internal static readonly byte[] HkdfInfo = Encoding.ASCII.GetBytes("quonfig.com/qf1/X25519");
 
-    // Full-string matches (spec 0): \A and \z, never ^/$ (.NET's $ matches before a final LF).
-    // No IgnoreCase, so [A-Z0-9] and [0-9a-f] are ASCII only.
-    private const RegexOptions Options = RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture;
-    private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(1);
-    private static readonly Regex KeysetNameRegex = new(@"\AQUONFIG_KEYSET(_[A-Z0-9]+)*\z", Options, RegexTimeout);
-    private static readonly Regex FingerprintRegex = new(@"\A[0-9a-f]{8}\z", Options, RegexTimeout);
-    private static readonly Regex OtherVersionRegex = new(@"\Aqf[1-9][0-9]*:", Options, RegexTimeout);
+    // Keyset names longer than this are shown truncated with "..." in error text (spec 9.2).
+    internal const int MaxShownNameLength = 64;
+
+    private const string KeysetNamePrefix = "QUONFIG_KEYSET";
 
     // Only these four are stripped around an env entry (spec 6.2). Never String.Trim() with no
     // arguments: it also strips VT, FF, NBSP, U+2028 and the rest of Unicode whitespace.
@@ -115,7 +111,60 @@ internal static class Qf1
 
     private const string Base64UrlAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
-    internal static bool IsValidKeysetName(string name) => KeysetNameRegex.IsMatch(name);
+    /// <summary>
+    /// Full-string match of <c>^QUONFIG_KEYSET(_[A-Z0-9]+)*$</c> (spec 2), as plain character
+    /// checks: linear in the input, ASCII only, and no line-anchor or regex-timeout pitfalls.
+    /// </summary>
+    internal static bool IsValidKeysetName(string name)
+    {
+        if (!name.StartsWith(KeysetNamePrefix, StringComparison.Ordinal)) return false;
+        int i = KeysetNamePrefix.Length;
+        while (i < name.Length)
+        {
+            if (name[i] != '_') return false;
+            int start = ++i;
+            while (i < name.Length && IsUpperOrDigit(name[i])) i++;
+            if (i == start) return false;
+        }
+        return true;
+    }
+
+    // ^[0-9a-f]{8}$, full string.
+    private static bool IsFingerprint(string s)
+    {
+        if (s.Length != 8) return false;
+        foreach (char c in s)
+        {
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+        }
+        return true;
+    }
+
+    // ^qf[1-9][0-9]*: at the start of the value (spec 3.5 step 1).
+    private static bool StartsWithOtherVersion(string s)
+    {
+        if (s.Length < 4 || s[0] != 'q' || s[1] != 'f' || s[2] < '1' || s[2] > '9') return false;
+        int i = 3;
+        while (i < s.Length && s[i] >= '0' && s[i] <= '9') i++;
+        return i < s.Length && s[i] == ':';
+    }
+
+    private static bool IsUpperOrDigit(char c) => (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+
+    /// <summary>
+    /// A VALID keyset name as error text shows it: at most 64 characters, then <c>...</c>
+    /// (spec 9.2). Every message that names a keyset goes through this. An invalid name is never
+    /// shown at all.
+    /// </summary>
+    internal static string ShowName(string name)
+    {
+        if (name.Length <= MaxShownNameLength) return name;
+#if NET8_0_OR_GREATER
+        return string.Concat(name.AsSpan(0, MaxShownNameLength), "...");
+#else
+        return name.Substring(0, MaxShownNameLength) + "...";
+#endif
+    }
 
     /// <summary>Spec 3.5, in order; the first failing step decides the class. Reads no environment.</summary>
     internal static Qf1Ciphertext? Parse(string value, out Qf1Error? error)
@@ -123,7 +172,7 @@ internal static class Qf1
         error = null;
         if (!value.StartsWith("qf1:", StringComparison.Ordinal))
         {
-            error = OtherVersionRegex.IsMatch(value)
+            error = StartsWithOtherVersion(value)
                 ? new Qf1Error(Qf1Error.UnsupportedVersion, "value uses an unsupported qf version; this SDK reads qf1 only")
                 : new Qf1Error(Qf1Error.Malformed, "value is not a qf1 string");
             return null;
@@ -142,11 +191,15 @@ internal static class Qf1
         string fp = fields[2];
         if (!IsValidKeysetName(keyset))
         {
+            // Never echo the field: a writer may have pasted anything there, a private key
+            // entry included, and this text reaches logs.
             error = new Qf1Error(Qf1Error.InvalidKeysetName,
-                "keyset name " + QuoteName(keyset) + " does not match " + KeysetNamePattern);
+                string.Format(CultureInfo.InvariantCulture,
+                    "the keyset field ({0} characters) is not a valid keyset name; it must match {1}",
+                    keyset.Length, KeysetNamePattern));
             return null;
         }
-        if (!FingerprintRegex.IsMatch(fp))
+        if (!IsFingerprint(fp))
         {
             error = new Qf1Error(Qf1Error.Malformed, "fingerprint field is not 8 lowercase hex characters");
             return null;
@@ -194,12 +247,19 @@ internal static class Qf1
     /// <paramref name="value"/> means unset. Returns fingerprint -> key, or null with
     /// <paramref name="error"/> set (<c>keyset_missing</c> or <c>keyset_invalid</c>).
     /// </summary>
-    internal static IReadOnlyDictionary<string, Qf1HeldKey>? ParseKeyset(string name, string? value, out Qf1Error? error)
+    /// <remarks>
+    /// <paramref name="deriveKey"/> turns a raw private scalar into a held key; null uses
+    /// <see cref="DeriveHeldKey"/> (BouncyCastle X25519). Tests substitute it to simulate a runtime
+    /// that refuses X25519.
+    /// </remarks>
+    internal static IReadOnlyDictionary<string, Qf1HeldKey>? ParseKeyset(
+        string name, string? value, out Qf1Error? error, Func<byte[], Qf1HeldKey>? deriveKey = null)
     {
         error = null;
+        string shown = ShowName(name);
         if (value is null)
         {
-            error = new Qf1Error(Qf1Error.KeysetMissing, "this runtime has no " + name);
+            error = new Qf1Error(Qf1Error.KeysetMissing, "this runtime has no " + shown);
             return null;
         }
 
@@ -211,7 +271,7 @@ internal static class Qf1
         }
         if (entries.Count == 0)
         {
-            error = new Qf1Error(Qf1Error.KeysetMissing, name + " is set but holds no keys");
+            error = new Qf1Error(Qf1Error.KeysetMissing, shown + " is set but holds no keys");
             return null;
         }
 
@@ -223,12 +283,19 @@ internal static class Qf1
             {
                 // Position only (1-based, over the non-empty pieces), never content (spec 9.2).
                 error = new Qf1Error(Qf1Error.KeysetInvalid,
-                    string.Format(CultureInfo.InvariantCulture, "{0} entry {1} is not a qf1 private key", name, i + 1));
+                    string.Format(CultureInfo.InvariantCulture, "{0} entry {1} is not a qf1 private key", shown, i + 1));
                 return null;
             }
-            var priv = new X25519PrivateKeyParameters(raw);
-            Array.Clear(raw, 0, raw.Length);
-            byte[] pub = priv.GeneratePublicKey().GetEncoded();
+            Qf1HeldKey derived;
+            try
+            {
+                derived = (deriveKey ?? DeriveHeldKey)(raw);
+            }
+            finally
+            {
+                Array.Clear(raw, 0, raw.Length);
+            }
+            byte[] pub = derived.PublicKey;
             string fp = Fingerprint(pub);
             if (keys.TryGetValue(fp, out var existing))
             {
@@ -236,12 +303,19 @@ internal static class Qf1
                 // different keys with one fingerprint make the whole keyset invalid (spec 4).
                 if (BytesEqual(existing.PublicKey, pub)) continue;
                 error = new Qf1Error(Qf1Error.KeysetInvalid,
-                    name + " holds two different keys with fingerprint " + fp);
+                    shown + " holds two different keys with fingerprint " + fp);
                 return null;
             }
-            keys[fp] = new Qf1HeldKey(priv, pub);
+            keys[fp] = derived;
         }
         return keys;
+    }
+
+    /// <summary>The private scalar as a BouncyCastle X25519 key, with its derived public key.</summary>
+    internal static Qf1HeldKey DeriveHeldKey(byte[] raw)
+    {
+        var priv = new X25519PrivateKeyParameters(raw);
+        return new Qf1HeldKey(priv, priv.GeneratePublicKey().GetEncoded());
     }
 
     /// <summary>lowercase-hex(SHA-256(pub)[0:4]) (spec 4).</summary>
@@ -325,13 +399,14 @@ internal static class Qf1
     internal static string? Open(Qf1Ciphertext ct, IReadOnlyDictionary<string, Qf1HeldKey> keyset, out Qf1Error? error)
     {
         error = null;
+        string shown = ShowName(ct.Keyset);
         if (!keyset.TryGetValue(ct.Fingerprint, out var held))
         {
             var held2 = new List<string>(keyset.Keys);
             held2.Sort(StringComparer.Ordinal);
             error = new Qf1Error(Qf1Error.KeyNotHeld,
-                "value is encrypted to " + ct.Keyset + " fingerprint " + ct.Fingerprint +
-                "; this runtime holds " + ct.Keyset + " fingerprints [" + string.Join(" ", held2) + "]");
+                "value is encrypted to " + shown + " fingerprint " + ct.Fingerprint +
+                "; this runtime holds " + shown + " fingerprints [" + string.Join(" ", held2) + "]");
             return null;
         }
 
@@ -339,7 +414,7 @@ internal static class Qf1
         if (shared is null)
         {
             error = new Qf1Error(Qf1Error.InvalidEphemeralKey,
-                "X25519 shared secret for " + ct.Keyset + " fingerprint " + ct.Fingerprint + " is all zero");
+                "X25519 shared secret for " + shown + " fingerprint " + ct.Fingerprint + " is all zero");
             return null;
         }
 
@@ -357,12 +432,19 @@ internal static class Qf1
         Buffer.BlockCopy(ct.Sealed, 0, c, 0, cLen);
         Buffer.BlockCopy(ct.Sealed, cLen, tag, 0, Aes256Gcm.TagBytes);
 
-        bool ok = Aes256Gcm.TryOpen(key, nonce, ct.Aad, c, tag, out var plain);
+        var result = Aes256Gcm.Open(key, nonce, ct.Aad, c, tag, out var plain);
         Array.Clear(key, 0, key.Length);
-        if (!ok)
+        Array.Clear(nonce, 0, nonce.Length);
+        if (result == Aes256Gcm.Result.TagMismatch)
         {
             error = new Qf1Error(Qf1Error.DecryptFailed,
-                "authentication failed for " + ct.Keyset + " fingerprint " + ct.Fingerprint);
+                "authentication failed for " + shown + " fingerprint " + ct.Fingerprint);
+            return null;
+        }
+        if (result != Aes256Gcm.Result.Ok)
+        {
+            error = new Qf1Error(Qf1Error.DecryptFailed,
+                "this runtime could not run AES-256-GCM for " + shown + " fingerprint " + ct.Fingerprint);
             return null;
         }
 
@@ -374,7 +456,7 @@ internal static class Qf1
         {
             // The exception text would quote the offending bytes: drop it.
             error = new Qf1Error(Qf1Error.DecryptFailed,
-                "plaintext for " + ct.Keyset + " fingerprint " + ct.Fingerprint + " is not valid UTF-8");
+                "plaintext for " + shown + " fingerprint " + ct.Fingerprint + " is not valid UTF-8");
             return null;
         }
         finally
@@ -452,22 +534,6 @@ internal static class Qf1
         return -1;
     }
 
-    // At most 64 characters, control and non-ASCII characters escaped (spec 9.2).
-    internal static string QuoteName(string name)
-    {
-        string s = name.Length > 64 ? name.Substring(0, 64) : name;
-        var sb = new StringBuilder(s.Length + 2);
-        sb.Append('"');
-        foreach (char c in s)
-        {
-            if (c == '"' || c == '\\') sb.Append('\\').Append(c);
-            else if (c < 0x20 || c > 0x7e) sb.Append("\\u").Append(((int)c).ToString("x4", CultureInfo.InvariantCulture));
-            else sb.Append(c);
-        }
-        sb.Append('"');
-        return sb.ToString();
-    }
-
     private static byte[] HmacSha256(byte[] key, byte[] message)
     {
 #if NET8_0_OR_GREATER
@@ -497,18 +563,45 @@ internal static class Qf1
 /// <summary>
 /// Decrypts qf1 values with keysets read lazily through the SDK's injected env lookup (never
 /// <see cref="Environment.GetEnvironmentVariable(string)"/> directly). Only the env var named by a
-/// value's keyset field is read, and only after that name passes spec section 2. A parsed keyset is
-/// cached per env var name and reused only while the variable's VALUE is unchanged, so a missing
-/// or broken keyset is never remembered past a fix. Safe for concurrent use.
+/// value's keyset field is read, and only after that name passes spec section 2.
+///
+/// <para>A parsed keyset is cached per env var name and reused only while a SHA-256 of the
+/// variable's value is unchanged, so an env change takes effect on the next read and the raw value
+/// (private key entries) is never kept. An unset or empty variable (or one holding only separators)
+/// is never cached and drops any entry for that name. At most <see cref="MaxCachedNames"/> names are kept, oldest out. A runtime
+/// that refuses X25519 or AES-GCM fails the value being read and caches nothing. Safe for
+/// concurrent use.</para>
 /// </summary>
 internal sealed class Qf1Reader
 {
+    internal const int MaxCachedNames = 64;
+
     private readonly Func<string, string?> _lookup;
-    private readonly ConcurrentDictionary<string, CachedKeyset> _cache = new(StringComparer.Ordinal);
+    private readonly Func<byte[], Qf1HeldKey>? _deriveKey;
+    private readonly object _gate = new();
+    private readonly Dictionary<string, CachedKeyset> _cache = new(StringComparer.Ordinal);
+    private readonly LinkedList<string> _order = new();
+    private int _keysetParses;
 
     internal Qf1Reader(Func<string, string?> lookup)
+        : this(lookup, null)
+    {
+    }
+
+    // deriveKey: test seam for a runtime that refuses X25519 (see Qf1.ParseKeyset).
+    internal Qf1Reader(Func<string, string?> lookup, Func<byte[], Qf1HeldKey>? deriveKey)
     {
         _lookup = lookup;
+        _deriveKey = deriveKey;
+    }
+
+    /// <summary>How many times a keyset env value has been parsed (cache misses).</summary>
+    internal int KeysetParses => Volatile.Read(ref _keysetParses);
+
+    /// <summary>How many keyset names are cached.</summary>
+    internal int CachedNames
+    {
+        get { lock (_gate) return _cache.Count; }
     }
 
     /// <summary>Spec 8. Returns the plaintext, or null with <paramref name="error"/> set.</summary>
@@ -517,47 +610,128 @@ internal sealed class Qf1Reader
         var ct = Qf1.Parse(value, out error);
         if (ct is null) return null;
 
-        var keyset = Keyset(ct.Keyset, out error);
-        if (keyset is null)
+        try
         {
-            if (error!.Class == Qf1Error.KeysetMissing)
+            var keyset = Keyset(ct.Keyset, out error);
+            if (keyset is null)
             {
-                error = new Qf1Error(Qf1Error.KeysetMissing,
-                    "value is encrypted to " + ct.Keyset + " fingerprint " + ct.Fingerprint + "; " + error.Detail);
+                if (error!.Class == Qf1Error.KeysetMissing)
+                {
+                    error = new Qf1Error(Qf1Error.KeysetMissing,
+                        "value is encrypted to " + Qf1.ShowName(ct.Keyset) + " fingerprint " + ct.Fingerprint + "; " + error.Detail);
+                }
+                return null;
             }
+            return Qf1.Open(ct, keyset, out error);
+        }
+        catch (Exception ex) when (IsRuntimeRefusal(ex))
+        {
+            // The runtime cannot run the primitives (no X25519, missing or blocked crypto
+            // assembly). Name the restriction by exception type only; nothing is cached.
+            error = new Qf1Error(Qf1Error.DecryptFailed,
+                "this runtime cannot run qf1 cryptography (X25519 or AES-256-GCM refused: " + ex.GetType().Name +
+                ") for " + Qf1.ShowName(ct.Keyset) + " fingerprint " + ct.Fingerprint);
             return null;
         }
-        return Qf1.Open(ct, keyset, out error);
     }
+
+    private static bool IsRuntimeRefusal(Exception ex) =>
+        ex is PlatformNotSupportedException
+        || ex is NotSupportedException
+        || ex is TypeLoadException
+        || ex is TypeInitializationException
+        || ex is MissingMethodException
+        || ex is System.IO.FileNotFoundException
+        || ex is System.IO.FileLoadException
+        || ex is CryptographicException;
 
     private IReadOnlyDictionary<string, Qf1HeldKey>? Keyset(string name, out Qf1Error? error)
     {
         string? value = _lookup(name);
-        if (value is null) return Qf1.ParseKeyset(name, null, out error);
-
-        if (_cache.TryGetValue(name, out var cached) && string.Equals(cached.Value, value, StringComparison.Ordinal))
+        if (string.IsNullOrEmpty(value))
         {
-            error = cached.Error;
-            return cached.Keys;
+            Forget(name);
+            return Qf1.ParseKeyset(name, value, out error, _deriveKey);
         }
-        var keys = Qf1.ParseKeyset(name, value, out error);
-        _cache[name] = new CachedKeyset(value, keys, error);
+
+        byte[] digest = Digest(value!);
+        lock (_gate)
+        {
+            if (_cache.TryGetValue(name, out var cached) && cached.Matches(digest))
+            {
+                error = cached.Error;
+                return cached.Keys;
+            }
+        }
+
+        Interlocked.Increment(ref _keysetParses);
+        var keys = Qf1.ParseKeyset(name, value, out error, _deriveKey);
+        if (keys is null && error!.Class == Qf1Error.KeysetMissing)
+        {
+            // Only separators: as good as unset, so never cached.
+            Forget(name);
+            return null;
+        }
+        lock (_gate)
+        {
+            if (_cache.Remove(name)) _order.Remove(name);
+            _cache[name] = new CachedKeyset(digest, keys, error);
+            _order.AddLast(name);
+            while (_cache.Count > MaxCachedNames)
+            {
+                var oldest = _order.First!.Value;
+                _order.RemoveFirst();
+                _cache.Remove(oldest);
+            }
+        }
         return keys;
+    }
+
+    private void Forget(string name)
+    {
+        lock (_gate)
+        {
+            if (_cache.Remove(name)) _order.Remove(name);
+        }
+    }
+
+    private static byte[] Digest(string value)
+    {
+        byte[] bytes = Encoding.UTF8.GetBytes(value);
+#if NET8_0_OR_GREATER
+        byte[] d = SHA256.HashData(bytes);
+#else
+        byte[] d;
+        using (var sha = SHA256.Create())
+        {
+            d = sha.ComputeHash(bytes);
+        }
+#endif
+        Array.Clear(bytes, 0, bytes.Length);
+        return d;
     }
 
     private sealed class CachedKeyset
     {
-        internal CachedKeyset(string value, IReadOnlyDictionary<string, Qf1HeldKey>? keys, Qf1Error? error)
+        private readonly byte[] _digest;
+
+        internal CachedKeyset(byte[] digest, IReadOnlyDictionary<string, Qf1HeldKey>? keys, Qf1Error? error)
         {
-            Value = value;
+            _digest = digest;
             Keys = keys;
             Error = error;
         }
 
-        internal string Value { get; }
-
         internal IReadOnlyDictionary<string, Qf1HeldKey>? Keys { get; }
 
         internal Qf1Error? Error { get; }
+
+        internal bool Matches(byte[] digest)
+        {
+            if (digest.Length != _digest.Length) return false;
+            int diff = 0;
+            for (int i = 0; i < digest.Length; i++) diff |= digest[i] ^ _digest[i];
+            return diff == 0;
+        }
     }
 }
