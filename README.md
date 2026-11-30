@@ -106,8 +106,14 @@ read it with `GetString` like any other config; the SDK decrypts it on each read
 - **Telemetry** reports a secret evaluation with type `secret` and the value redacted
   (`*****` + a hash of the stored ciphertext); the plaintext is never sent or logged.
 - **The old `decryptWith` format is no longer read.** A value that still carries `decryptWith`
-  fails with `QuonfigDecryptionException` instead of being decrypted. In datadir mode `secrets/`
-  is read last, so a secret shadows an old `configs/` copy with the same key.
+  (any non-empty value) fails with `QuonfigDecryptionException` instead of being decrypted. In
+  datadir mode `secrets/` is read last, so a secret shadows an old `configs/` copy with the same
+  key.
+- **Minimum SDK version.** Secrets need an SDK release that reads them (this change or later).
+  An older Quonfig.Sdk does not fail on a secret: over the wire (SSE / HTTP) it returns the raw
+  `qf1:...` string as the value, and in datadir mode it never reads `secrets/`, so a key that
+  exists only in `secrets/` is missing and a key that also has a `configs/` copy serves that old
+  copy. Upgrade every service that reads a secret before you rely on it.
 
 ## Startup failure (`InitTimeout` / `OnInitFailure`)
 

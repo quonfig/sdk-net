@@ -18,8 +18,10 @@ number is still to be decided.
   numeric values. An exhaustive `switch` over `ConfigType` needs the new member.
 - A missing, empty or invalid keyset, or a key this runtime does not hold, fails only the reads
   of the values that need it, with `QuonfigDecryptionException` (or your default), never startup.
-  The message is `config "<key>": qf1 <class>: ...` and names keysets and fingerprints, never key
-  material, the ciphertext payload or the plaintext. Secrets are strings: other typed getters
+  The message is `config "<key>": qf1 <class>: ...` and names keysets (truncated to 64
+  characters) and fingerprints, never key material, the ciphertext payload or the plaintext. A
+  keyset field that is not a valid keyset name is never quoted. A runtime that cannot run X25519
+  or AES-GCM fails each value with a message saying so. Secrets are strings: other typed getters
   report a type mismatch without echoing the value.
 - Telemetry reports a secret evaluation with type `secret`, its value redacted (`*****` plus 5
   hex characters of MD5 over the stored ciphertext), even if the stored value lacks
@@ -27,20 +29,27 @@ number is still to be decided.
 
 ### Changed
 
-- **The `decryptWith` format is no longer read.** A value that still carries `decryptWith` fails
-  with `QuonfigDecryptionException` (message mentions `decryptWith`) instead of being decrypted;
+- **The `decryptWith` format is no longer read.** A value that still carries `decryptWith` (any
+  non-empty value: a string, a number, a bool, an object or an array; only an absent, `null` or
+  `""` field is ignored) fails with `QuonfigDecryptionException` (message mentions
+  `decryptWith`) instead of being decrypted, also when the value is a secret that would decrypt;
   it is never returned as a value. The key-config lookup and its cycle guard are removed.
   Workspaces move their secrets to `secrets/` (qf1) with the CLI.
+- **Minimum version for secrets.** Older SDK releases do not fail on a secret: over the wire they
+  return the raw `qf1:...` string as the value, and in datadir mode they never read `secrets/`
+  (a secret-only key is missing; a key that also has a `configs/` copy serves the old copy).
+  Every service that reads a secret needs this release or later.
 - **Dependency: `BouncyCastle.Cryptography` 2.7.0 is now referenced on every target framework**
   (`net8.0` as well as `netstandard2.0`, where it already provided AES-GCM): X25519 is not in the
   .NET base class library. Same package and version as before; `net8.0` keeps the BCL `AesGcm`.
 
 ### Deprecated
 
-- `Quonfig.Sdk.Crypto.AesGcmCompat` (the old-format decryption helper) and
-  `Resolver.KeyResolver` are `[Obsolete]` (a warning, not an error). The SDK no longer calls
-  them; `Resolver`'s `keyResolver` constructor argument is ignored. Removal needs a major
-  version.
+- `Quonfig.Sdk.Crypto.AesGcmCompat` (the old-format decryption helper, behaviour unchanged) and
+  `Resolver.KeyResolver` are `[Obsolete]`. Code that uses them gets warning CS0618, which breaks
+  a build that treats warnings as errors; suppress CS0618 at the call site or move off them.
+  The SDK no longer calls them. `new Resolver(envLookup, keyResolver)` keeps compiling but now
+  ignores its second argument. Removal needs a major version.
 
 ## 2.2.0 - 2026-10-29
 
