@@ -1,5 +1,65 @@
 # Changelog
 
+## 2.3.0 - 2026-11-30
+
+qf1 secrets (qfg-8seuf.13, spec `project/plans/secrets-qf1-spec.md`). The SDK now reads secrets
+stored in the workspace's `secrets/` directory, encrypted with qf1, and decrypts them on read with
+private keys from `QUONFIG_KEYSET*` env vars. Old-format (`decryptWith`) values no longer decrypt.
+Workspaces that store secrets in `secrets/` need Quonfig.Sdk 2.3.0 or newer.
+
+### Added
+
+- **Reads qf1 secrets.** Datadir mode loads the workspace's `secrets/` directory, LAST (after
+  `configs/`, `feature-flags/`, `segments/` and `log-levels/`), so a secret shadows a document
+  with the same key in `configs/`; a document from `secrets/` is a secret because of its
+  directory. Over the wire, an entry with `type: "secret"` is a secret (it used to be
+  `ConfigType.Unknown`). A secret's value is a `qf1:` string decrypted on each read with the
+  private keys in the env var the value names: `QUONFIG_KEYSET` or `QUONFIG_KEYSET_<NAME>`
+  (comma-separated `qf1-priv-...` entries), read through `QuonfigOptions.EnvLookup` when set.
+- **New `ConfigType.Secret`.** Appended after `Unknown`, so the existing members keep their
+  numeric values. An exhaustive `switch` over `ConfigType` needs the new member.
+- A missing, empty or invalid keyset, or a key this runtime does not hold, fails only the reads
+  of the values that need it, with `QuonfigDecryptionException` (or your default), never startup.
+  The message is `config "<key>": qf1 <class>: ...` and names keysets (truncated to 64
+  characters) and fingerprints, never key material, the ciphertext payload or the plaintext. A
+  keyset field that is not a valid keyset name is never quoted. A runtime that cannot run X25519
+  or AES-GCM fails each value with a message saying so. Secrets are strings: other typed getters
+  report a type mismatch without echoing the value.
+- Telemetry reports a secret evaluation with type `secret`, its value redacted (`*****` plus 5
+  hex characters of MD5 over the stored ciphertext), even if the stored value lacks
+  `confidential: true`.
+
+### Changed
+
+- **Old-format (`decryptWith`) values no longer decrypt.** A value that still carries
+  `decryptWith` (any non-empty value: a string, a number, a bool, an object or an array; only an
+  absent, `null` or `""` field is ignored) fails with `QuonfigDecryptionException` (message
+  mentions `decryptWith`) instead of being decrypted, also when the value is a secret that would
+  decrypt; it is never returned as a value, so a read returns your default or throws. The
+  key-config lookup and its cycle guard are removed. Workspaces move their secrets to `secrets/`
+  (qf1) with the CLI. Approved as a minor by Jeff (qfg-8seuf.13, 2026-11-30; prod corpus scan
+  2026-11-30: 0 customer workspaces hold decryptWith values).
+- `Value.DecryptWith` (as produced by `ConfigRowParser.ParseValue`) now holds the raw JSON text of
+  a non-string `decryptWith` (for example `1` or `{"a":1}`) where it used to be `null`, so the SDK
+  can refuse that value too. A string `decryptWith` is unchanged; an absent, `null` or `""` one is
+  still `null`.
+- **Minimum version for secrets: 2.3.0.** A workspace that stores secrets in `secrets/` needs
+  Quonfig.Sdk 2.3.0 or newer, in both API (delivery) mode and datadir mode. Older SDK releases
+  do not fail on a secret: over the wire they return the raw `qf1:...` string as the value, and
+  in datadir mode they never read `secrets/` (a secret-only key is missing; a key that also has a
+  `configs/` copy serves the old copy). Upgrade every service that reads a secret first.
+- **Dependency: `BouncyCastle.Cryptography` 2.7.0 is now referenced on every target framework**
+  (`net8.0` as well as `netstandard2.0`, where it already provided AES-GCM): X25519 is not in the
+  .NET base class library. Same package and version as before; `net8.0` keeps the BCL `AesGcm`.
+
+### Deprecated
+
+- `Quonfig.Sdk.Crypto.AesGcmCompat` (the old-format decryption helper, behaviour unchanged) and
+  `Resolver.KeyResolver` are `[Obsolete]`. Code that uses them gets warning CS0618, which breaks
+  a build that treats warnings as errors; suppress CS0618 at the call site or move off them.
+  The SDK no longer calls them. `new Resolver(envLookup, keyResolver)` keeps compiling but now
+  ignores its second argument. Removal needs a major version.
+
 ## 2.2.0 - 2026-10-29
 
 Edge-case behaviour change on the details API's error path (qfg-wg1n), plus two fixes. Only the

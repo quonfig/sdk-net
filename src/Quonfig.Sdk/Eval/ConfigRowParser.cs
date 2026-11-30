@@ -154,8 +154,7 @@ public static class ConfigRowParser
         var typeStr = TryGetString(el, "type") ?? "";
         bool confidential = el.TryGetProperty("confidential", out var confEl)
             && confEl.ValueKind == JsonValueKind.True;
-        string? decryptWith = TryGetString(el, "decryptWith");
-        if (string.IsNullOrEmpty(decryptWith)) decryptWith = null;
+        string? decryptWith = DecryptWithOf(el);
 
         if (!el.TryGetProperty("value", out var valueEl))
         {
@@ -261,6 +260,7 @@ public static class ConfigRowParser
         "segment" => ConfigType.Segment,
         "log_level" => ConfigType.LogLevel,
         "schema" => ConfigType.Schema,
+        "secret" => ConfigType.Secret,
         _ => ConfigType.Unknown,
     };
 
@@ -279,6 +279,27 @@ public static class ConfigRowParser
         "provided" => ValueType.Provided,
         _ => ValueType.String,
     };
+
+    // The old secret format's decryptWith, recorded whenever it is present, non-null and not the
+    // empty string, whatever its JSON kind (1, true, {}, [] ...): qf1 spec 13.3 R1 fails every such
+    // value, so a non-string decryptWith must not be silently dropped. A string keeps its text; any
+    // other kind keeps its raw JSON.
+    private static string? DecryptWithOf(JsonElement el)
+    {
+        if (el.ValueKind != JsonValueKind.Object) return null;
+        if (!el.TryGetProperty("decryptWith", out var v)) return null;
+        switch (v.ValueKind)
+        {
+            case JsonValueKind.Null:
+            case JsonValueKind.Undefined:
+                return null;
+            case JsonValueKind.String:
+                var s = v.GetString();
+                return string.IsNullOrEmpty(s) ? null : s;
+            default:
+                return v.GetRawText();
+        }
+    }
 
     private static string? TryGetString(JsonElement el, string name)
     {
