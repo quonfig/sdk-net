@@ -35,6 +35,10 @@ number is still to be decided.
   `decryptWith`) instead of being decrypted, also when the value is a secret that would decrypt;
   it is never returned as a value. The key-config lookup and its cycle guard are removed.
   Workspaces move their secrets to `secrets/` (qf1) with the CLI.
+- `Value.DecryptWith` (as produced by `ConfigRowParser.ParseValue`) now holds the raw JSON text of
+  a non-string `decryptWith` (for example `1` or `{"a":1}`) where it used to be `null`, so the SDK
+  can refuse that value too. A string `decryptWith` is unchanged; an absent, `null` or `""` one is
+  still `null`.
 - **Minimum version for secrets.** Older SDK releases do not fail on a secret: over the wire they
   return the raw `qf1:...` string as the value, and in datadir mode they never read `secrets/`
   (a secret-only key is missing; a key that also has a `configs/` copy serves the old copy).

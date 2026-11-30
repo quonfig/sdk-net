@@ -102,6 +102,19 @@ public sealed class Qf1ReaderInternalsTests
         again.Should().BeNull();
     }
 
+    [Theory]
+    [InlineData(typeof(NotSupportedException))]
+    [InlineData(typeof(System.IO.FileNotFoundException))]
+    [InlineData(typeof(PlatformNotSupportedException))]
+    public void ThrowingEnvLookup_Propagates_NotReportedAsACryptoRefusal(Type exceptionType)
+    {
+        // The runtime-refusal mapping covers the crypto primitives only; a failure of the caller's
+        // own env lookup is the caller's exception, unchanged.
+        var reader = new Qf1Reader(_ => throw (Exception)Activator.CreateInstance(exceptionType, "lookup failed")!);
+        var act = () => reader.Decrypt(BareCiphertext, out _);
+        act.Should().Throw<Exception>().Which.Should().BeOfType(exceptionType);
+    }
+
     [Fact]
     public void AesGcm_TellsATagFailureFromAnyOtherFailure()
     {

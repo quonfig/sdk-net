@@ -610,9 +610,12 @@ internal sealed class Qf1Reader
         var ct = Qf1.Parse(value, out error);
         if (ct is null) return null;
 
+        // The env lookup is the caller's code: it runs outside the runtime-refusal mapping below,
+        // so an exception it throws propagates unchanged instead of reading as a crypto refusal.
+        string? envValue = _lookup(ct.Keyset);
         try
         {
-            var keyset = Keyset(ct.Keyset, out error);
+            var keyset = Keyset(ct.Keyset, envValue, out error);
             if (keyset is null)
             {
                 if (error!.Class == Qf1Error.KeysetMissing)
@@ -645,9 +648,8 @@ internal sealed class Qf1Reader
         || ex is System.IO.FileLoadException
         || ex is CryptographicException;
 
-    private IReadOnlyDictionary<string, Qf1HeldKey>? Keyset(string name, out Qf1Error? error)
+    private IReadOnlyDictionary<string, Qf1HeldKey>? Keyset(string name, string? value, out Qf1Error? error)
     {
-        string? value = _lookup(name);
         if (string.IsNullOrEmpty(value))
         {
             Forget(name);
