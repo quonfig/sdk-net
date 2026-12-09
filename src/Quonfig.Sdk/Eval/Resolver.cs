@@ -239,7 +239,7 @@ public sealed class Resolver
         double fraction = UserFraction(configKey, wv.HashByPropertyName, contexts, out bool hashPropertyMissing);
 
         long total = 0;
-        foreach (var v in wv.Variants) total += v.Weight;
+        for (int i = 0; i < wv.Variants.Count; i++) total += wv.Variants[i].Weight;
         if (total <= 0) return candidate;
         if (hashPropertyMissing) missingHashPropertyName = wv.HashByPropertyName;
 

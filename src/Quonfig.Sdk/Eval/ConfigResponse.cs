@@ -22,4 +22,27 @@ public sealed class ConfigResponse
         Key = key;
         Raw = raw;
     }
+
+    // The raw "type" string (null when absent or not a string), read from Raw once instead of on
+    // every evaluation (qfg-hcu43.6). Raw is immutable, so the cached answer never goes stale.
+    private object? _wireType;
+    private static readonly object NoWireType = new();
+
+    internal string? WireType
+    {
+        get
+        {
+            var cached = System.Threading.Volatile.Read(ref _wireType);
+            if (cached is null)
+            {
+                cached = Raw.ValueKind == JsonValueKind.Object
+                    && Raw.TryGetProperty("type", out var v)
+                    && v.ValueKind == JsonValueKind.String
+                        ? v.GetString() ?? NoWireType
+                        : NoWireType;
+                System.Threading.Volatile.Write(ref _wireType, cached);
+            }
+            return cached as string;
+        }
+    }
 }

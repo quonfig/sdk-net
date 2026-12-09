@@ -88,6 +88,39 @@ public sealed class EvaluationDetails<T>
         }
     }
 
+    // The client's own constructor: metadata is a dictionary the client built for this result and
+    // never touches again, so it is wrapped without the defensive copy the public constructors make
+    // (qfg-hcu43.6). Same keys, values and order.
+    private EvaluationDetails(
+        T value,
+        Reason reason,
+        string variant,
+        int? variantIndex,
+        ErrorCode? errorCode,
+        string? errorMessage,
+        Dictionary<string, object?> ownedMetadata)
+    {
+        Value = value;
+        Reason = reason;
+        Variant = variant;
+        VariantIndex = variantIndex;
+        ErrorCode = errorCode;
+        ErrorMessage = errorMessage;
+        Metadata = ownedMetadata.Count == 0
+            ? EmptyMetadata
+            : new ReadOnlyDictionary<string, object?>(ownedMetadata);
+    }
+
+    internal static EvaluationDetails<T> WithOwnedMetadata(
+        T value,
+        Reason reason,
+        string variant,
+        int? variantIndex,
+        ErrorCode? errorCode,
+        string? errorMessage,
+        Dictionary<string, object?> ownedMetadata) =>
+        new(value, reason, variant, variantIndex, errorCode, errorMessage, ownedMetadata);
+
     private static readonly IReadOnlyDictionary<string, object?> EmptyMetadata =
         new ReadOnlyDictionary<string, object?>(new Dictionary<string, object?>());
 

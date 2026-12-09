@@ -142,14 +142,22 @@ public static class Operators
                         var matchStrings = StringListOf(matchValue);
                         if (matchStrings is not null)
                         {
-                            var contextStrings = ToStringList(contextValue);
                             bool matchFound = false;
-                            foreach (var cv in contextStrings)
+                            if (contextValue is string single)
                             {
-                                if (matchStrings.Contains(cv))
+                                // A string context value is a one-element list; no array for it.
+                                matchFound = matchStrings.Contains(single);
+                            }
+                            else
+                            {
+                                var contextStrings = ToStringList(contextValue);
+                                for (int i = 0; i < contextStrings.Count; i++)
                                 {
-                                    matchFound = true;
-                                    break;
+                                    if (matchStrings.Contains(contextStrings[i]))
+                                    {
+                                        matchFound = true;
+                                        break;
+                                    }
                                 }
                             }
                             return matchFound == (op == PROP_IS_ONE_OF);
@@ -359,8 +367,10 @@ public static class Operators
 
     private static bool AnyMatch(IList<string> needles, string haystack, MatchKind kind)
     {
-        foreach (var n in needles)
+        // Indexed loop: foreach over the IList interface allocates an enumerator per call.
+        for (int i = 0; i < needles.Count; i++)
         {
+            var n = needles[i];
             bool hit = kind switch
             {
                 MatchKind.Starts => haystack.StartsWith(n, StringComparison.Ordinal),
@@ -380,6 +390,12 @@ public static class Operators
     private static IList<string>? StringListOf(Value v)
     {
         var raw = v.Payload;
+        // The parsed string list is shared and never written; callers only read it, so it is
+        // used as is instead of copied on every evaluation (qfg-hcu43.6).
+        if (raw is IList<string> shared && raw is IReadOnlyList<string>)
+        {
+            return shared;
+        }
         if (raw is IReadOnlyList<string> rs)
         {
             return new List<string>(rs);

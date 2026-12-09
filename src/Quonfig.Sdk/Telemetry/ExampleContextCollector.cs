@@ -132,19 +132,76 @@ public sealed class ExampleContextCollector
     private static ContextSet Snapshot(ContextSet contexts)
     {
         var copy = new ContextSet();
-        foreach (var named in contexts)
+        foreach (var named in contexts.EnumerateNamed())
         {
             var props = new ContextProperties();
-            foreach (var p in named.Value) props[p.Key] = p.Value;
+            foreach (var p in named.Value.Entries) props[p.Key] = p.Value;
             copy[named.Key] = props;
         }
         return copy;
     }
 
-    private static string GroupedKey(ContextSet contexts)
+    /// <summary>
+    /// Test-only: build every grouping key the pre-qfg-hcu43.6 way (a SortedSet and string.Join).
+    /// The differential tests compare both ways.
+    /// </summary>
+    internal bool UseLegacyKeyForTesting { get; set; }
+
+    /// <summary>
+    /// Test-only: turn on <see cref="FastKeyCount"/>. Off by default, so Push never writes a field
+    /// shared by every reading thread.
+    /// </summary>
+    internal bool CountFastPathsForTesting { get; set; }
+
+    /// <summary>
+    /// Test-only diagnostic: pushes whose key was built without the SortedSet. Counted only while
+    /// <see cref="CountFastPathsForTesting"/> is on.
+    /// </summary>
+    internal int FastKeyCount;
+
+    // The rate-limit key: the distinct identifiers ("key", else "trackingId") of the named
+    // contexts, sorted ordinally and joined with "|". With one or two distinct identifiers (the
+    // common case) it is built without the SortedSet (qfg-hcu43.6); the text is the same.
+    private string GroupedKey(ContextSet contexts)
+    {
+        if (UseLegacyKeyForTesting) return LegacyGroupedKey(contexts);
+
+        string? first = null;
+        string? second = null;
+        foreach (var named in contexts.EnumerateNamed())
+        {
+            string? id = ExtractIdentifier(named.Value);
+            if (string.IsNullOrEmpty(id)) continue;
+            if (first is null)
+            {
+                first = id;
+            }
+            else if (string.Equals(first, id, StringComparison.Ordinal))
+            {
+                continue;
+            }
+            else if (second is null)
+            {
+                second = id;
+            }
+            else if (!string.Equals(second, id, StringComparison.Ordinal))
+            {
+                // Three or more distinct identifiers: the general path.
+                return LegacyGroupedKey(contexts);
+            }
+        }
+        if (CountFastPathsForTesting) FastKeyCount++;
+        if (first is null) return "";
+        if (second is null) return first;
+        return string.CompareOrdinal(first, second) < 0
+            ? first + "|" + second
+            : second + "|" + first;
+    }
+
+    private static string LegacyGroupedKey(ContextSet contexts)
     {
         var parts = new SortedSet<string>(StringComparer.Ordinal);
-        foreach (var named in contexts)
+        foreach (var named in contexts.EnumerateNamed())
         {
             string? id = ExtractIdentifier(named.Value);
             if (!string.IsNullOrEmpty(id)) parts.Add(id!);

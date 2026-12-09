@@ -28,5 +28,31 @@ public sealed class Criterion
 #endif
         Operator = @operator;
         ValueToMatch = valueToMatch;
+
+        // Split once here instead of on every evaluation (qfg-hcu43.6), the same way
+        // ContextSet.GetContextValue splits: at the first dot, a bare name selecting the unnamed
+        // ("") context, and the *.current-time names left to GetContextValue.
+        IsSegmentOperator = @operator == Operators.IN_SEG || @operator == Operators.NOT_IN_SEG;
+        if (!string.IsNullOrEmpty(propertyName)
+            && propertyName != "prefab.current-time"
+            && propertyName != "quonfig.current-time"
+            && propertyName != "reforge.current-time")
+        {
+#if NETSTANDARD2_0
+            int dot = propertyName!.IndexOf('.');
+#else
+            int dot = propertyName!.IndexOf('.', System.StringComparison.Ordinal);
+#endif
+            ContextName = dot < 0 ? "" : propertyName.Substring(0, dot);
+            PropertyKey = dot < 0 ? propertyName : propertyName.Substring(dot + 1);
+        }
     }
+
+    // Context name and key of PropertyName, or null when it is absent, empty or a *.current-time name.
+    internal string? ContextName { get; }
+
+    internal string? PropertyKey { get; }
+
+    // IN_SEG / NOT_IN_SEG: the only operators that call the segment resolver.
+    internal bool IsSegmentOperator { get; }
 }

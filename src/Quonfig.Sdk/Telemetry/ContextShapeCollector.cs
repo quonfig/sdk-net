@@ -60,11 +60,11 @@ public sealed class ContextShapeCollector
         if (!_enabled || contexts is null) return;
         lock (_gate)
         {
-            foreach (var named in contexts)
+            foreach (var named in contexts.EnumerateNamed())
             {
                 string name = named.Key;
                 _shapes.TryGetValue(name, out var shape);
-                foreach (var prop in named.Value)
+                foreach (var prop in named.Value.Entries)
                 {
                     if (shape is not null && shape.ContainsKey(prop.Key)) continue;
                     if (_fieldCount >= _maxDataSize) break;

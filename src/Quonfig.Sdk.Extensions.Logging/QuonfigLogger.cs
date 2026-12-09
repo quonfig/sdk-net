@@ -21,10 +21,15 @@ namespace Quonfig.Sdk.Extensions.Logging;
 /// </summary>
 internal sealed class QuonfigLogger : ILogger
 {
-    // AsyncLocal: an evaluation triggered by Quonfig itself (e.g. the SDK's own ILogger
-    // emits a log record) would re-enter the filter and stack-overflow. The flag breaks
-    // the cycle by treating in-eval calls as "no opinion" → defer to inner.
-    private static readonly AsyncLocal<bool> InEval = new();
+    // An evaluation triggered by Quonfig itself (e.g. the SDK's own ILogger emits a log
+    // record) would re-enter the filter and stack-overflow. The flag breaks the cycle by
+    // treating in-eval calls as "no opinion" → defer to inner. GetLogLevel is synchronous, so
+    // the re-entry is always on the same thread: a thread-static flag covers it without the
+    // ExecutionContext copy that every AsyncLocal write makes (qfg-hcu43.6). The guard assumes
+    // IQuonfig.GetLogLevel is synchronous, as the shipped client is: a custom IQuonfig that hops
+    // threads during the call (sync-over-async) would log on a thread that does not see the flag.
+    [ThreadStatic]
+    private static bool t_inEval;
 
     private readonly string _category;
     private readonly IQuonfig _quonfig;
@@ -53,9 +58,9 @@ internal sealed class QuonfigLogger : ILogger
     public bool IsEnabled(MelLogLevel logLevel)
     {
         if (logLevel == MelLogLevel.None) return false;
-        if (InEval.Value) return AnyInnerEnabled(logLevel);
+        if (t_inEval) return AnyInnerEnabled(logLevel);
 
-        InEval.Value = true;
+        t_inEval = true;
         try
         {
             Sdk.LogLevel? configured;
@@ -75,7 +80,7 @@ internal sealed class QuonfigLogger : ILogger
         }
         finally
         {
-            InEval.Value = false;
+            t_inEval = false;
         }
     }
 

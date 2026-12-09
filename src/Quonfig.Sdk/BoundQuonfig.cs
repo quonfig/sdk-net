@@ -105,5 +105,5 @@ public sealed class BoundQuonfig : IBoundQuonfig, IQuonfigDetailsReader
 
     /// <inheritdoc/>
     public EvaluationDetails<object?> EvaluateDetails(string key, ContextSet? contexts = null) =>
-        _client.EvaluateDetails(key, Quonfig.MergeContexts(_bound, contexts));
+        _client.EvaluateDetails(key, ContextSet.Layer(_bound, contexts));
 }

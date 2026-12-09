@@ -105,6 +105,7 @@ public sealed class ConfigRow
         Key = key;
         Type = type;
         ValueType = valueType;
+        _hasTargetingRules = -1;
         DefaultRules = defaultRules;
         Environments = environments;
     }
@@ -113,10 +114,61 @@ public sealed class ConfigRow
     public EvaluationEnvironment? FindEnvironment(string? envId)
     {
         if (string.IsNullOrEmpty(envId)) return null;
-        foreach (var env in Environments)
+        // Indexed loop: foreach over the IReadOnlyList interface allocates an enumerator per call.
+        var environments = Environments;
+        for (int i = 0; i < environments.Count; i++)
         {
+            var env = environments[i];
             if (string.Equals(env.Id, envId, StringComparison.Ordinal)) return env;
         }
         return null;
+    }
+
+    // -1 not computed yet, 0 false, 1 true. Rows are immutable once parsed, so the answer is
+    // computed on first use and kept (qfg-hcu43.6).
+    private int _hasTargetingRules;
+
+    /// <summary>
+    /// True if any rule (default or environment-specific) has a criterion whose operator is not
+    /// <c>ALWAYS_TRUE</c>. Mirrors sdk-go's <c>hasTargetingRules</c>.
+    /// </summary>
+    internal bool HasTargetingRules
+    {
+        get
+        {
+            int v = System.Threading.Volatile.Read(ref _hasTargetingRules);
+            if (v < 0)
+            {
+                v = ComputeHasTargetingRules() ? 1 : 0;
+                System.Threading.Volatile.Write(ref _hasTargetingRules, v);
+            }
+            return v == 1;
+        }
+    }
+
+    private bool ComputeHasTargetingRules()
+    {
+        if (AnyNonTrivial(DefaultRules)) return true;
+        for (int i = 0; i < Environments.Count; i++)
+        {
+            if (AnyNonTrivial(Environments[i].Rules)) return true;
+        }
+        return false;
+    }
+
+    private static bool AnyNonTrivial(IReadOnlyList<Rule> rules)
+    {
+        for (int r = 0; r < rules.Count; r++)
+        {
+            var criteria = rules[r].Criteria;
+            for (int c = 0; c < criteria.Count; c++)
+            {
+                if (!string.Equals(criteria[c].Operator, Operators.ALWAYS_TRUE, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 }
