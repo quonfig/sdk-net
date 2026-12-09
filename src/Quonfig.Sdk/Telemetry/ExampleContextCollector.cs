@@ -132,10 +132,10 @@ public sealed class ExampleContextCollector
     private static ContextSet Snapshot(ContextSet contexts)
     {
         var copy = new ContextSet();
-        foreach (var named in contexts)
+        foreach (var named in contexts.EnumerateNamed())
         {
             var props = new ContextProperties();
-            foreach (var p in named.Value) props[p.Key] = p.Value;
+            foreach (var p in named.Value.Entries) props[p.Key] = p.Value;
             copy[named.Key] = props;
         }
         return copy;
@@ -144,7 +144,7 @@ public sealed class ExampleContextCollector
     private static string GroupedKey(ContextSet contexts)
     {
         var parts = new SortedSet<string>(StringComparer.Ordinal);
-        foreach (var named in contexts)
+        foreach (var named in contexts.EnumerateNamed())
         {
             string? id = ExtractIdentifier(named.Value);
             if (!string.IsNullOrEmpty(id)) parts.Add(id!);

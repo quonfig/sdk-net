@@ -2173,7 +2173,12 @@ public sealed class Quonfig : IQuonfig, IQuonfigDetailsReader
             return EvalOutcome<T>.Error(OutcomeKind.NotFound, key, fallback, ErrorCode.FlagNotFound, null, null);
         }
 
-        var effective = MergeContexts(_globalContext, contexts) ?? new ContextSet();
+        // Global, then bound / per-call, layered without copying (qfg-hcu43.6): a named context in
+        // a higher layer replaces the whole same-named context below it, exactly as the deep merge
+        // did, and the collectors see the same names, order and properties.
+        var effective = (UseMergedContextsForTesting
+            ? MergeContexts(_globalContext, contexts)
+            : ContextSet.Layer(_globalContext, contexts)) ?? ContextSet.Empty;
 
         // Context telemetry (qfg-gxm6): record the shape / example of the evaluation context on every
         // resolved-config evaluation, mirroring sdk-java. No-op when telemetry is disabled (collectors
@@ -2596,6 +2601,13 @@ public sealed class Quonfig : IQuonfig, IQuonfigDetailsReader
     internal static bool IsSafeWhole(double d) =>
         !double.IsNaN(d) && !double.IsInfinity(d) && Math.Floor(d) == d && Math.Abs(d) <= MaxSafeInt;
 
+    /// <summary>
+    /// Test-only: evaluate against the deep-merged copy of the contexts, as before qfg-hcu43.6,
+    /// instead of the layered view. The differential tests run the same reads both ways and
+    /// compare results and flushed telemetry.
+    /// </summary>
+    internal bool UseMergedContextsForTesting { get; set; }
+
     /// <summary>Internal: per-call merge of base + overlay. Overlay wins on key collision.</summary>
     internal static ContextSet? MergeContexts(ContextSet? baseCtx, ContextSet? overlay)
     {
@@ -2623,19 +2635,14 @@ public sealed class Quonfig : IQuonfig, IQuonfigDetailsReader
 
     private string? ResolveLogLevelString(string loggerPath, ContextSet? userCtx)
     {
-        var withLoggerCtx = new ContextSet();
-        if (userCtx is not null)
-        {
-            foreach (var kv in userCtx)
-            {
-                var props = new ContextProperties();
-                foreach (var p in kv.Value) props[p.Key] = p.Value;
-                withLoggerCtx[kv.Key] = props;
-            }
-        }
+        // The caller's contexts with the logging context on top, layered rather than copied
+        // (qfg-hcu43.6). EvaluateCore layers the global context under both.
         var loggingCtx = new ContextProperties();
         loggingCtx["key"] = new ContextValueString(loggerPath);
-        withLoggerCtx[LoggingContextName] = loggingCtx;
+        var loggerOnly = new ContextSet { [LoggingContextName] = loggingCtx };
+        var withLoggerCtx = UseMergedContextsForTesting
+            ? MergeContexts(userCtx, loggerOnly)!
+            : ContextSet.Layer(userCtx, loggerOnly)!;
 
         if (!string.IsNullOrEmpty(_opts.LoggerKey))
         {
