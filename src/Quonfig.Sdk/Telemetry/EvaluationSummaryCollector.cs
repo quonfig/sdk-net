@@ -71,18 +71,44 @@ public sealed class EvaluationSummaryCollector
     public void Push(EvaluationStat? stat)
     {
         if (!_enabled) return;
-        if (stat is null || stat.SelectedValue is null) return;
-        if (string.Equals(stat.ConfigType, "LOG_LEVEL", StringComparison.OrdinalIgnoreCase)) return;
+        if (stat is null) return;
+        Push(
+            stat.ConfigId, stat.ConfigKey, stat.ConfigType, stat.RuleIndex, stat.WeightedValueIndex,
+            stat.SelectedValue, stat.ReportableValue, stat.Reason);
+    }
 
-        var sk = new SummaryKey(stat.ConfigKey, stat.ConfigType);
+    /// <summary>
+    /// True when <see cref="Push(EvaluationStat?)"/> would drop an observation of a config of this
+    /// wire type (log-level rows are not summarized). The client checks it before building the
+    /// observation (qfg-hcu43.6).
+    /// </summary>
+    internal static bool SkipsConfigType(string configType) =>
+        string.Equals(configType, "LOG_LEVEL", StringComparison.OrdinalIgnoreCase);
 
-        bool redacted = stat.ReportableValue is not null;
-        string wrapper = redacted ? "string" : WrapperKeyForValue(stat.SelectedValue);
-        object payload = redacted ? stat.ReportableValue! : stat.SelectedValue!;
+    /// <summary>The same observation as <see cref="Push(EvaluationStat?)"/>, without the <see cref="EvaluationStat"/> object.</summary>
+    internal void Push(
+        string configId,
+        string configKey,
+        string configType,
+        int ruleIndex,
+        int weightedValueIndex,
+        object? selectedValue,
+        string? reportableValue,
+        int reason)
+    {
+        if (!_enabled) return;
+        if (selectedValue is null) return;
+        if (SkipsConfigType(configType)) return;
+
+        var sk = new SummaryKey(configKey, configType);
+
+        bool redacted = reportableValue is not null;
+        string wrapper = redacted ? "string" : WrapperKeyForValue(selectedValue);
+        object payload = redacted ? reportableValue! : selectedValue!;
         // Canonical text is computed outside the lock: it is per-evaluation work for JSON values.
         string? canonical = IsScalar(payload) ? null : TryCanonicalJson(payload);
 
-        var ck = new CounterKey(stat.ConfigId, stat.RuleIndex, wrapper, canonical ?? payload, canonical is not null, stat.WeightedValueIndex);
+        var ck = new CounterKey(configId, ruleIndex, wrapper, canonical ?? payload, canonical is not null, weightedValueIndex);
 
         lock (_gate)
         {
@@ -103,7 +129,7 @@ public sealed class EvaluationSummaryCollector
                 _data[sk] = bucket;
             }
 
-            bucket[ck] = new CounterCell { Count = 1, Reason = stat.Reason, Payload = payload };
+            bucket[ck] = new CounterCell { Count = 1, Reason = reason, Payload = payload };
             _counterCount++;
         }
     }

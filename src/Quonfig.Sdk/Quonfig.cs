@@ -2283,18 +2283,45 @@ public sealed class Quonfig : IQuonfig, IQuonfigDetailsReader
 #pragma warning disable CA1031 // telemetry containment at the eval boundary; logged once (qfg-goi1.2.15)
             try
             {
-                string? reportable = Eval.Resolver.ReportableValueFor(match.Value);
-                _summaries.Push(new EvaluationStat(
-                    match.ConfigId,
-                    match.ConfigKey,
-                    TryGetType(cfg) ?? string.Empty,
-                    match.RuleIndex,
-                    match.WeightedValueIndex,
-                    // The untyped read reports the payload the typed getter would (a duration's
-                    // TimeSpan, not its text), so telemetry is identical (qfg-177f).
-                    expected is null ? match.Value.Payload : typed,
-                    reportable,
-                    matchReason));
+                // The untyped read reports the payload the typed getter would (a duration's
+                // TimeSpan, not its text), so telemetry is identical (qfg-177f).
+                object? selected = expected is null ? match.Value.Payload : typed;
+                if (UseLegacyTelemetryForTesting)
+                {
+                    string? reportable = Eval.Resolver.ReportableValueFor(match.Value);
+                    _summaries.Push(new EvaluationStat(
+                        match.ConfigId,
+                        match.ConfigKey,
+                        TryGetType(cfg) ?? string.Empty,
+                        match.RuleIndex,
+                        match.WeightedValueIndex,
+                        selected,
+                        reportable,
+                        matchReason));
+                }
+                else
+                {
+                    // The type string is read from the raw config once, and an observation the
+                    // collector would drop (disabled, no value, a log-level row) is not built at
+                    // all (qfg-hcu43.6).
+                    string configType = cfg.WireType ?? string.Empty;
+                    if (_summaries.IsEnabled && selected is not null && !EvaluationSummaryCollector.SkipsConfigType(configType))
+                    {
+                        _summaries.Push(
+                            match.ConfigId,
+                            match.ConfigKey,
+                            configType,
+                            match.RuleIndex,
+                            match.WeightedValueIndex,
+                            selected,
+                            Eval.Resolver.ReportableValueFor(match.Value),
+                            (int)matchReason);
+                    }
+                    else
+                    {
+                        SkippedSummaryCount++;
+                    }
+                }
             }
             catch (Exception ex)
             {
@@ -2607,6 +2634,26 @@ public sealed class Quonfig : IQuonfig, IQuonfigDetailsReader
     /// compare results and flushed telemetry.
     /// </summary>
     internal bool UseMergedContextsForTesting { get; set; }
+
+    /// <summary>
+    /// Test-only: run the evaluation-summary and example-context telemetry the pre-qfg-hcu43.6 way
+    /// (an EvaluationStat for every evaluation, the type string read from the raw JSON each time,
+    /// grouping keys built with a SortedSet). The differential tests compare both ways.
+    /// </summary>
+    internal bool UseLegacyTelemetryForTesting
+    {
+        get => _useLegacyTelemetry;
+        set
+        {
+            _useLegacyTelemetry = value;
+            if (_examples is not null) _examples.UseLegacyKeyForTesting = value;
+        }
+    }
+
+    private bool _useLegacyTelemetry;
+
+    /// <summary>Test-only diagnostic: evaluations whose dropped summary observation was never built.</summary>
+    internal int SkippedSummaryCount;
 
     /// <summary>Internal: per-call merge of base + overlay. Overlay wins on key collision.</summary>
     internal static ContextSet? MergeContexts(ContextSet? baseCtx, ContextSet? overlay)

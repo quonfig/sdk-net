@@ -58,6 +58,46 @@ public sealed class ReadPathDifferentialTests : IDisposable
             "too few telemetry windows carried example contexts to compare anything");
     }
 
+    [Fact]
+    public async Task TelemetryFastPaths_FlushSameWindowsAsLegacyPaths()
+    {
+        await using var oldPath = NewClient(_dir);
+        await using var newPath = NewClient(_dir);
+        oldPath.UseLegacyTelemetryForTesting = true;
+
+        var (oldReads, oldWindows) = Run(oldPath, seed: 7);
+        var (newReads, newWindows) = Run(newPath, seed: 7);
+
+        AssertSame(oldReads, newReads, "read");
+        AssertSame(oldWindows, newWindows, "telemetry window");
+
+        // The legacy client never takes a fast path; the new one must take them often enough for
+        // the comparison to mean something.
+        Assert.Equal(0, oldPath.SkippedSummaryCount);
+        Assert.Equal(0, oldPath.ExampleContexts!.FastKeyCount);
+        Assert.True(newPath.SkippedSummaryCount >= 300,
+            $"only {newPath.SkippedSummaryCount} summary observations were skipped; the fast path is not exercised");
+        Assert.True(newPath.ExampleContexts!.FastKeyCount >= 1_000,
+            $"only {newPath.ExampleContexts.FastKeyCount} example keys took the fast path; it is not exercised");
+        Assert.True(newWindows.Count(w => w.Contains("\"summaries\":{", StringComparison.Ordinal)) >= 3,
+            "too few telemetry windows carried evaluation summaries to compare anything");
+    }
+
+    [Fact]
+    public async Task AllNewPaths_GiveSameResultsAndTelemetryAsAllOldPaths()
+    {
+        await using var oldPath = NewClient(_dir);
+        await using var newPath = NewClient(_dir);
+        oldPath.UseMergedContextsForTesting = true;
+        oldPath.UseLegacyTelemetryForTesting = true;
+
+        var (oldReads, oldWindows) = Run(oldPath, seed: 1234);
+        var (newReads, newWindows) = Run(newPath, seed: 1234);
+
+        AssertSame(oldReads, newReads, "read");
+        AssertSame(oldWindows, newWindows, "telemetry window");
+    }
+
     private static void AssertSame(List<string> expected, List<string> actual, string what)
     {
         Assert.Equal(expected.Count, actual.Count);

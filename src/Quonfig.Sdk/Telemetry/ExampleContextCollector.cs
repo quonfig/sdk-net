@@ -141,7 +141,55 @@ public sealed class ExampleContextCollector
         return copy;
     }
 
-    private static string GroupedKey(ContextSet contexts)
+    /// <summary>
+    /// Test-only: build every grouping key the pre-qfg-hcu43.6 way (a SortedSet and string.Join).
+    /// The differential tests compare both ways.
+    /// </summary>
+    internal bool UseLegacyKeyForTesting { get; set; }
+
+    /// <summary>Test-only diagnostic: pushes whose key was built without the SortedSet.</summary>
+    internal int FastKeyCount;
+
+    // The rate-limit key: the distinct identifiers ("key", else "trackingId") of the named
+    // contexts, sorted ordinally and joined with "|". With one or two distinct identifiers (the
+    // common case) it is built without the SortedSet (qfg-hcu43.6); the text is the same.
+    private string GroupedKey(ContextSet contexts)
+    {
+        if (UseLegacyKeyForTesting) return LegacyGroupedKey(contexts);
+
+        string? first = null;
+        string? second = null;
+        foreach (var named in contexts.EnumerateNamed())
+        {
+            string? id = ExtractIdentifier(named.Value);
+            if (string.IsNullOrEmpty(id)) continue;
+            if (first is null)
+            {
+                first = id;
+            }
+            else if (string.Equals(first, id, StringComparison.Ordinal))
+            {
+                continue;
+            }
+            else if (second is null)
+            {
+                second = id;
+            }
+            else if (!string.Equals(second, id, StringComparison.Ordinal))
+            {
+                // Three or more distinct identifiers: the general path.
+                return LegacyGroupedKey(contexts);
+            }
+        }
+        FastKeyCount++;
+        if (first is null) return "";
+        if (second is null) return first;
+        return string.CompareOrdinal(first, second) < 0
+            ? first + "|" + second
+            : second + "|" + first;
+    }
+
+    private static string LegacyGroupedKey(ContextSet contexts)
     {
         var parts = new SortedSet<string>(StringComparer.Ordinal);
         foreach (var named in contexts.EnumerateNamed())
