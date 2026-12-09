@@ -147,7 +147,16 @@ public sealed class ExampleContextCollector
     /// </summary>
     internal bool UseLegacyKeyForTesting { get; set; }
 
-    /// <summary>Test-only diagnostic: pushes whose key was built without the SortedSet.</summary>
+    /// <summary>
+    /// Test-only: turn on <see cref="FastKeyCount"/>. Off by default, so Push never writes a field
+    /// shared by every reading thread.
+    /// </summary>
+    internal bool CountFastPathsForTesting { get; set; }
+
+    /// <summary>
+    /// Test-only diagnostic: pushes whose key was built without the SortedSet. Counted only while
+    /// <see cref="CountFastPathsForTesting"/> is on.
+    /// </summary>
     internal int FastKeyCount;
 
     // The rate-limit key: the distinct identifiers ("key", else "trackingId") of the named
@@ -181,7 +190,7 @@ public sealed class ExampleContextCollector
                 return LegacyGroupedKey(contexts);
             }
         }
-        FastKeyCount++;
+        if (CountFastPathsForTesting) FastKeyCount++;
         if (first is null) return "";
         if (second is null) return first;
         return string.CompareOrdinal(first, second) < 0

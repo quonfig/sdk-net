@@ -65,6 +65,8 @@ public sealed class ReadPathDifferentialTests : IDisposable
         await using var oldPath = NewClient(_dir);
         await using var newPath = NewClient(_dir);
         oldPath.UseLegacyTelemetryForTesting = true;
+        oldPath.CountFastPathsForTesting = true;
+        newPath.CountFastPathsForTesting = true;
 
         var (oldReads, oldWindows) = Run(oldPath, seed: 7);
         var (newReads, newWindows) = Run(newPath, seed: 7);
@@ -82,6 +84,20 @@ public sealed class ReadPathDifferentialTests : IDisposable
             $"only {newPath.ExampleContexts.FastKeyCount} example keys took the fast path; it is not exercised");
         Assert.True(newWindows.Count(w => w.IndexOf("\"summaries\":{", StringComparison.Ordinal) >= 0) >= 3,
             "too few telemetry windows carried evaluation summaries to compare anything");
+    }
+
+    [Fact]
+    public async Task FastPathCounters_AreNotWrittenUnlessATestTurnsThemOn()
+    {
+        // The counters are shared by every thread that reads through the client. Writing them on
+        // every read would bounce one cache line between cores under concurrent load, so the
+        // read path only counts when a test asks for it.
+        await using var client = NewClient(_dir);
+
+        Run(client, seed: 7);
+
+        Assert.Equal(0, client.SkippedSummaryCount);
+        Assert.Equal(0, client.ExampleContexts!.FastKeyCount);
     }
 
     [Fact]

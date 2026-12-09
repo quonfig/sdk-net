@@ -25,7 +25,9 @@ internal sealed class QuonfigLogger : ILogger
     // record) would re-enter the filter and stack-overflow. The flag breaks the cycle by
     // treating in-eval calls as "no opinion" → defer to inner. GetLogLevel is synchronous, so
     // the re-entry is always on the same thread: a thread-static flag covers it without the
-    // ExecutionContext copy that every AsyncLocal write makes (qfg-hcu43.6).
+    // ExecutionContext copy that every AsyncLocal write makes (qfg-hcu43.6). The guard assumes
+    // IQuonfig.GetLogLevel is synchronous, as the shipped client is: a custom IQuonfig that hops
+    // threads during the call (sync-over-async) would log on a thread that does not see the flag.
     [ThreadStatic]
     private static bool t_inEval;
 

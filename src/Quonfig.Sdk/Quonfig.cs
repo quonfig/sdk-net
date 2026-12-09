@@ -2317,7 +2317,7 @@ public sealed class Quonfig : IQuonfig, IQuonfigDetailsReader
                             Eval.Resolver.ReportableValueFor(match.Value),
                             (int)matchReason);
                     }
-                    else
+                    else if (_countFastPaths)
                     {
                         SkippedSummaryCount++;
                     }
@@ -2652,7 +2652,27 @@ public sealed class Quonfig : IQuonfig, IQuonfigDetailsReader
 
     private bool _useLegacyTelemetry;
 
-    /// <summary>Test-only diagnostic: evaluations whose dropped summary observation was never built.</summary>
+    /// <summary>
+    /// Test-only: turn on the fast-path counters (<see cref="SkippedSummaryCount"/> and
+    /// <see cref="ExampleContextCollector.FastKeyCount"/>). Off by default, so the read path never
+    /// writes a field shared by every reading thread.
+    /// </summary>
+    internal bool CountFastPathsForTesting
+    {
+        get => _countFastPaths;
+        set
+        {
+            _countFastPaths = value;
+            if (_examples is not null) _examples.CountFastPathsForTesting = value;
+        }
+    }
+
+    private bool _countFastPaths;
+
+    /// <summary>
+    /// Test-only diagnostic: evaluations whose dropped summary observation was never built.
+    /// Counted only while <see cref="CountFastPathsForTesting"/> is on.
+    /// </summary>
     internal int SkippedSummaryCount;
 
     /// <summary>Internal: per-call merge of base + overlay. Overlay wins on key collision.</summary>
