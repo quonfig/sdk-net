@@ -2,6 +2,7 @@
 #pragma warning disable CA1849 // File.WriteAllTextAsync does not exist on net48
 #pragma warning disable CA5394 // Random drives a deterministic test sequence, not security
 #pragma warning disable CA1031 // a read that throws is recorded as its outcome and compared
+#pragma warning disable CA2249 // string.Contains(string, StringComparison) does not exist on net48
 using System;
 using System.Collections.Generic;
 using System.IO;
