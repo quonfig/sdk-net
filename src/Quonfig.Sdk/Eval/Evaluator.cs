@@ -119,7 +119,7 @@ public sealed class Evaluator
             {
                 reason = Reason.Split;
             }
-            else if (i == 0 && !HasTargetingRules(row))
+            else if (i == 0 && !row.HasTargetingRules)
             {
                 reason = Reason.Static;
             }
@@ -134,57 +134,42 @@ public sealed class Evaluator
         return null;
     }
 
-    /// <summary>
-    /// True if the config has any rule (in the default rule set or any environment-specific rule
-    /// set) whose criteria include a non-<c>ALWAYS_TRUE</c> operator. Mirrors sdk-go's
-    /// <c>hasTargetingRules</c>: a config that only matches via empty/ALWAYS_TRUE criteria is
-    /// "static", so its match reports <see cref="Reason.Static"/> rather than
-    /// <see cref="Reason.TargetingMatch"/>.
-    /// </summary>
-    private static bool HasTargetingRules(ConfigRow row)
-    {
-        if (AnyNonTrivial(row.DefaultRules)) return true;
-        foreach (var env in row.Environments)
-        {
-            if (AnyNonTrivial(env.Rules)) return true;
-        }
-        return false;
-    }
-
-    private static bool AnyNonTrivial(IReadOnlyList<Rule> rules)
-    {
-        foreach (var rule in rules)
-        {
-            foreach (var c in rule.Criteria)
-            {
-                if (!string.Equals(c.Operator, Operators.ALWAYS_TRUE, StringComparison.Ordinal))
-                {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
+    // A config with targeting anywhere (ConfigRow.HasTargetingRules, mirroring sdk-go's
+    // hasTargetingRules) reports TARGETING_MATCH; one that only matches via empty/ALWAYS_TRUE
+    // criteria is "static" when its first rule wins.
     private bool AllCriteriaMatch(
         string currentKey, IReadOnlyList<Criterion> criteria, ContextSet contexts, string[]? segPath)
     {
-        foreach (var c in criteria)
+        // Indexed loop: foreach over the IReadOnlyList interface allocates an enumerator per call.
+        for (int i = 0; i < criteria.Count; i++)
         {
-            if (!EvaluateOne(currentKey, c, contexts, segPath)) return false;
+            if (!EvaluateOne(currentKey, criteria[i], contexts, segPath)) return false;
         }
         return true;
     }
 
     private bool EvaluateOne(string currentKey, Criterion criterion, ContextSet contexts, string[]? segPath)
     {
-        var lookup = string.IsNullOrEmpty(criterion.PropertyName)
-            ? ContextLookup.Absent
-            : contexts.GetContextValue(criterion.PropertyName);
+        // The property name was split when the criterion was parsed (qfg-hcu43.6); the
+        // *.current-time names still go through GetContextValue.
+        ContextLookup lookup;
+        if (string.IsNullOrEmpty(criterion.PropertyName))
+        {
+            lookup = ContextLookup.Absent;
+        }
+        else if (criterion.ContextName is { } contextName)
+        {
+            lookup = contexts.LookupSplit(contextName, criterion.PropertyKey!);
+        }
+        else
+        {
+            lookup = contexts.GetContextValue(criterion.PropertyName);
+        }
         object? rawValue = lookup.Exists ? lookup.Value?.ToObject() : null;
 
+        // Only IN_SEG / NOT_IN_SEG call the segment resolver, so the closure is built only for them.
         Operators.SegmentResolver? segResolver = null;
-        if (_store is not null)
+        if (_store is not null && criterion.IsSegmentOperator)
         {
             segResolver = segKey =>
             {
