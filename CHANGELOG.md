@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-No change to the library: tests, a benchmark runner and CI only (qfg-hcu43.6).
+Faster reads with the same results (qfg-hcu43.6), plus tests, a benchmark runner and CI. No public
+API change and no change to any returned value or telemetry payload.
 
 ### Added
 
@@ -17,8 +18,36 @@ No change to the library: tests, a benchmark runner and CI only (qfg-hcu43.6).
   contexts per call and reused, one JSON line per scenario, case, telemetry and context mode,
   with exact bytes per operation. Run by hand; not a CI gate.
 
+- **Allocation guards** (`tests/Quonfig.Sdk.Tests/Performance/AllocationGuardTests.cs`,
+  `tests/Quonfig.Sdk.Companions.Tests/LoggerAllocationGuardTests.cs`): bytes allocated per read on
+  the net8.0 target, telemetry off and on, for the typed getters, `IsFeatureEnabled`,
+  `GetLogLevel`, a details getter and the `ILogger` filter's `IsEnabled`. A read over its ceiling
+  fails the test.
+- **Differential tests** (`ReadPathDifferentialTests`): the same 2,000 mixed reads on a client with
+  the old code paths switched back on (test-only) and one with the new paths; every read and every
+  drained telemetry window must match byte for byte.
+
 ### Changed
 
+- **Read path.** Typed getters, `IsFeatureEnabled`, `GetLogLevel` / `ShouldLog` and the `ILogger`
+  filter allocate far less per read. On the cross-SDK workload (four-rule log-level config,
+  per-call request context, net8.0) a read allocates 192 to 336 bytes instead of 2,504 to 3,840.
+  - The plain typed getters no longer build the variant string, metadata dictionary and
+    `EvaluationDetails` they used to discard. The `Get*Details` getters return the same details.
+  - Global, bound and per-call contexts are layered for the evaluation instead of deep-copied
+    into a merged set on every read. A named context still replaces the whole same-named context
+    below it, in the order global, bound, per-call.
+  - Criterion property names are split once, the segment-resolver closure is built only for
+    `IN_SEG` / `NOT_IN_SEG`, string lists are no longer copied per evaluation, and whether a
+    config has targeting rules is computed once.
+  - Telemetry no longer builds an evaluation observation the summary collector would drop (for
+    example a log-level row), reads the config type once, and builds the example-context key
+    without a `SortedSet` for one or two identifiers. Payloads are unchanged.
+  - `GetLogLevel` / `ShouldLog` remember, per logger path and per installed config set, which of
+    the path's keys exist, and evaluate only those. A logger category with no config anywhere now
+    costs no allocation. Only key existence is cached, never a level.
+  - The `ILogger` filter's re-entrancy guard is a thread-static flag instead of an `AsyncLocal`,
+    so `IsEnabled` no longer copies the `ExecutionContext` twice per call.
 - CI pins integration-test-data at `v2026.12.09` (adds `bench/` and `corpus/golden-v1/`; no
   existing case changed).
 
