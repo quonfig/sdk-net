@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+No change to the library: tests, a benchmark runner and CI only (qfg-hcu43.6).
+
+### Added
+
+- **Golden corpus replay** (`tests/Quonfig.Sdk.Tests/Golden/`): replays integration-test-data
+  `corpus/golden-v1/` (20,000 cases, every typed getter and `IsFeatureEnabled`) through the public
+  client with telemetry at default settings posting to a local sink, and pins the SHA-256 of
+  sdk-net's canonical output stream, produced on unmodified 2.3.0. Any change to an evaluation
+  output fails it. `GOLDEN_V1_DUMP=<file>` writes the stream for diffing; differences from the
+  corpus's expected outputs are written to a report (`GOLDEN_V1_REPORT`) and never fail the test.
+- **Benchmark runner** for integration-test-data `bench/` (`bench/Quonfig.Sdk.Bench`,
+  `scripts/bench.sh`): public typed getters, telemetry off and at defaults with a local sink,
+  contexts per call and reused, one JSON line per scenario, case, telemetry and context mode,
+  with exact bytes per operation. Run by hand; not a CI gate.
+
+### Changed
+
+- CI pins integration-test-data at `v2026.12.09` (adds `bench/` and `corpus/golden-v1/`; no
+  existing case changed).
+
 ## 2.3.0 - 2026-11-30
 
 qf1 secrets (qfg-8seuf.13, spec `project/plans/secrets-qf1-spec.md`). The SDK now reads secrets

@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!--
+      The canonical SDK benchmark runner for integration-test-data bench/ (bead qfg-hcu43.6).
+      A console app a person runs (scripts/bench.sh); it is not a test and never gates CI.
+      net8.0 only: GC.GetAllocatedBytesForCurrentThread is the exact per-thread byte count the
+      bench README asks .NET to report.
+    -->
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <Optimize>true</Optimize>
+    <!-- A measurement driver, not library code:
+           CA1303  console strings are not user-facing resources.
+           CA1031  a run reports any failure and exits non-zero.
+           CA2007  ConfigureAwait noise; console app, no SynchronizationContext.
+           CA1849  synchronous console/file writes between timed loops are intentional.
+           CA5394  Random is not used for security.
+           CA1812  internal types are instantiated from YAML.
+           CA1308  the CPU architecture is shown in lower case, as the README examples write it. -->
+    <NoWarn>$(NoWarn);CA1303;CA1031;CA2007;CA1849;CA5394;CA1812;CA1308</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Already a central test dependency (chaos scenarios); used here to read bench/scenarios.yaml. -->
+    <PackageReference Include="YamlDotNet" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Quonfig.Sdk\Quonfig.Sdk.csproj" />
+  </ItemGroup>
+
+</Project>
