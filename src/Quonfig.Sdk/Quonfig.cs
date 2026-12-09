@@ -192,7 +192,7 @@ public sealed class Quonfig : IQuonfig, IQuonfigDetailsReader
     /// <summary>
     /// Runtime telemetry pipeline (qfg-gxm6). Non-null only when telemetry is enabled AND a sender
     /// resolves (delivery mode with an SDK key, or an injected <see cref="QuonfigOptions.TelemetrySender"/>).
-    /// The collectors are fed at the evaluation call sites in <c>TypedDetailsRaw</c>; the
+    /// The collectors are fed at the evaluation call sites in <c>EvaluateCore</c>; the
     /// reporter periodically drains them (plus <see cref="_failover"/>) and posts to api-telemetry,
     /// and flushes once more on <see cref="CloseAsync"/>. Mirrors sdk-java's client-owned reporter
     /// lifecycle. Datadir/datafile clients construct none of this and emit no runtime telemetry.
@@ -529,35 +529,35 @@ public sealed class Quonfig : IQuonfig, IQuonfigDetailsReader
 
     /// <inheritdoc/>
     public string? GetString(string key, ContextSet? contexts = null, string? defaultValue = null) =>
-        Evaluate(key, contexts, defaultValue, EvalValueType.String, CoerceString, raise: true).Value;
+        EvaluateValue(key, contexts, defaultValue, EvalValueType.String, CoerceString);
 
     /// <inheritdoc/>
     public int? GetInt(string key, ContextSet? contexts = null, int? defaultValue = null) =>
-        Evaluate(key, contexts, defaultValue, EvalValueType.Int, CoerceInt, raise: true).Value;
+        EvaluateValue(key, contexts, defaultValue, EvalValueType.Int, CoerceInt);
 
     /// <inheritdoc/>
     public long? GetLong(string key, ContextSet? contexts = null, long? defaultValue = null) =>
-        Evaluate(key, contexts, defaultValue, EvalValueType.Int, CoerceLong, raise: true).Value;
+        EvaluateValue(key, contexts, defaultValue, EvalValueType.Int, CoerceLong);
 
     /// <inheritdoc/>
     public bool? GetBool(string key, ContextSet? contexts = null, bool? defaultValue = null) =>
-        Evaluate(key, contexts, defaultValue, EvalValueType.Bool, CoerceBoolNullable, raise: true).Value;
+        EvaluateValue(key, contexts, defaultValue, EvalValueType.Bool, CoerceBoolNullable);
 
     /// <inheritdoc/>
     public double? GetDouble(string key, ContextSet? contexts = null, double? defaultValue = null) =>
-        Evaluate(key, contexts, defaultValue, EvalValueType.Double, CoerceDouble, raise: true).Value;
+        EvaluateValue(key, contexts, defaultValue, EvalValueType.Double, CoerceDouble);
 
     /// <inheritdoc/>
     public IReadOnlyList<string>? GetStringList(string key, ContextSet? contexts = null, IReadOnlyList<string>? defaultValue = null) =>
-        Evaluate(key, contexts, defaultValue, EvalValueType.StringList, CoerceStringList, raise: true).Value;
+        EvaluateValue(key, contexts, defaultValue, EvalValueType.StringList, CoerceStringList);
 
     /// <inheritdoc/>
     public object? GetJson(string key, ContextSet? contexts = null, object? defaultValue = null) =>
-        Evaluate(key, contexts, defaultValue, EvalValueType.Json, CoerceJson, raise: true).Value;
+        EvaluateValue(key, contexts, defaultValue, EvalValueType.Json, CoerceJson);
 
     /// <inheritdoc/>
     public TimeSpan? GetDuration(string key, ContextSet? contexts = null, TimeSpan? defaultValue = null) =>
-        Evaluate(key, contexts, defaultValue, EvalValueType.Duration, CoerceDuration, raise: true).Value;
+        EvaluateValue(key, contexts, defaultValue, EvalValueType.Duration, CoerceDuration);
 
     /// <inheritdoc/>
     public bool IsFeatureEnabled(string key, ContextSet? contexts = null)
@@ -565,7 +565,7 @@ public sealed class Quonfig : IQuonfig, IQuonfigDetailsReader
         // Typed-getter contract (qfg-zvyy): IsFeatureEnabled never throws and bypasses OnNoDefault.
         // It is true only for a resolved bool true. A missing key, a flag with no matching rule, a
         // non-bool value or any resolution error returns false and logs a warning once per key.
-        var details = TypedDetailsRaw<bool>(key, contexts, false, EvalValueType.Bool, CoerceBool, out var resolveError);
+        var details = EvaluateCore<bool>(key, contexts, false, EvalValueType.Bool, CoerceBool, out var resolveError);
         if (resolveError is not null)
         {
             WarnReadFailureOnce(key, resolveError);
@@ -654,10 +654,10 @@ public sealed class Quonfig : IQuonfig, IQuonfigDetailsReader
     /// <inheritdoc/>
     public EvaluationDetails<object?> EvaluateDetails(string key, ContextSet? contexts = null)
     {
-        // No expected type: TypedDetailsRaw skips IsCompatible and the coercer and returns the
+        // No expected type: EvaluateCore skips IsCompatible and the coercer and returns the
         // stored form (qfg-177f). raise: false, like every Get*Details getter, so it never throws.
-        var details = TypedDetailsRaw<object?>(key, contexts, null, expected: null, CoerceJson, out var resolveError);
-        details = Resolved<object?>(key, null, details, resolveError, raise: false);
+        var outcome = EvaluateCore<object?>(key, contexts, null, expected: null, CoerceJson, out var resolveError);
+        var details = Resolved<object?>(key, null, ToDetails(outcome), resolveError, raise: false);
         // The stored value type is the config's declared valueType; null when the key is missing.
         var cfg = _store?.Get(key);
         return new EvaluationDetails<object?>(
@@ -2138,18 +2138,15 @@ public sealed class Quonfig : IQuonfig, IQuonfigDetailsReader
 
     // ---------------- Evaluation core ----------------
 
-    private EvaluationDetails<T> TypedDetailsRaw<T>(
-        string key,
-        ContextSet? contexts,
-        T fallback,
-        EvalValueType expected,
-        Func<object?, T> coerce) =>
-        TypedDetailsRaw(key, contexts, fallback, expected, coerce, out _);
-
     // resolveError: the QuonfigException (env var not set / not coercible, decryption failure)
     // raised while resolving the matched value, so the public getters can apply the
     // malformed-value contract (qfg-2agi.17). Null for every other outcome.
-    private EvaluationDetails<T> TypedDetailsRaw<T>(
+    //
+    // Returns an EvalOutcome, not an EvaluationDetails (qfg-hcu43.6): the plain typed getters
+    // keep only the value, reason and error code, so the variant string, the metadata
+    // dictionary and the EvaluationDetails are built only by the Get*Details getters, through
+    // ToDetails, exactly as before.
+    private EvalOutcome<T> EvaluateCore<T>(
         string key,
         ContextSet? contexts,
         T fallback,
@@ -2167,13 +2164,13 @@ public sealed class Quonfig : IQuonfig, IQuonfigDetailsReader
         var evaluator = _evaluator;
         if (store is null || evaluator is null)
         {
-            return ErrorDetails(key, fallback, ErrorCode.General, "Quonfig client not yet initialized");
+            return EvalOutcome<T>.Error(OutcomeKind.NotInitialized, key, fallback, ErrorCode.General, null, null);
         }
 
         var cfg = store.Get(key);
         if (cfg is null)
         {
-            return ErrorDetails(key, fallback, ErrorCode.FlagNotFound, FormattableString.Invariant($"config \"{key}\" not found"));
+            return EvalOutcome<T>.Error(OutcomeKind.NotFound, key, fallback, ErrorCode.FlagNotFound, null, null);
         }
 
         var effective = MergeContexts(_globalContext, contexts) ?? new ContextSet();
@@ -2213,12 +2210,12 @@ public sealed class Quonfig : IQuonfig, IQuonfigDetailsReader
             // A malformed ENV_VAR value is a parse error, like a malformed stored value (qfg-wg1n);
             // an unset ENV_VAR or a decryption failure stays General.
             var code = ex is QuonfigCoercionException ? ErrorCode.ParseError : ErrorCode.General;
-            return RowErrorDetails(cfg, fallback, code, ex.Message);
+            return EvalOutcome<T>.Error(OutcomeKind.RowError, key, fallback, code, cfg, ex.Message);
         }
 #pragma warning disable CA1031 // crash containment at the eval boundary
         catch (Exception ex)
         {
-            return RowErrorDetails(cfg, fallback, ErrorCode.General, ex.Message);
+            return EvalOutcome<T>.Error(OutcomeKind.RowError, key, fallback, ErrorCode.General, cfg, ex.Message);
         }
 #pragma warning restore CA1031
 
@@ -2231,14 +2228,7 @@ public sealed class Quonfig : IQuonfig, IQuonfigDetailsReader
 
         if (!match.IsMatch || match.Value is null)
         {
-            return new EvaluationDetails<T>(
-                fallback,
-                Reason.Default,
-                "default",
-                null,
-                null,
-                null,
-                MetadataFor(match, Reason.Default));
+            return EvalOutcome<T>.NoMatch(key, fallback, match);
         }
 
         // expected is null only for the untyped EvaluateDetails, which skips the type check.
@@ -2250,7 +2240,7 @@ public sealed class Quonfig : IQuonfig, IQuonfigDetailsReader
             // The message names the types only, never the value.
             var message = FormattableString.Invariant($"config \"{key}\" is {match.Value.Type}, caller expected {expected}");
             resolveError = new QuonfigTypeMismatchException(message);
-            return RowErrorDetails(cfg, fallback, ErrorCode.TypeMismatch, message);
+            return EvalOutcome<T>.Error(OutcomeKind.RowError, key, fallback, ErrorCode.TypeMismatch, cfg, message);
         }
 
         T typed;
@@ -2271,13 +2261,12 @@ public sealed class Quonfig : IQuonfig, IQuonfigDetailsReader
             resolveError = new QuonfigCoercionException(
                 FormattableString.Invariant($"config \"{key}\" cannot be read as {expected}: {ex.Message}"), ex);
             var code = ex is OverflowException && typeof(T) == typeof(int?) ? ErrorCode.TypeMismatch : ErrorCode.ParseError;
-            return RowErrorDetails(
-                cfg, fallback, code,
+            return EvalOutcome<T>.Error(
+                OutcomeKind.RowError, key, fallback, code, cfg,
                 FormattableString.Invariant($"cannot return \"{key}\" as {expected}: {ex.Message}"));
         }
 
         var matchReason = MapMatchReason(match);
-        var variant = VariantFor(matchReason, match.RuleIndex, match.WeightedValueIndex);
 
         // Evaluation-summary telemetry (qfg-gxm6): record one observation per resolved evaluation,
         // mirroring sdk-java. Confidential / encrypted values are redacted to the cross-SDK
@@ -2318,14 +2307,7 @@ public sealed class Quonfig : IQuonfig, IQuonfigDetailsReader
             typed = (T)CopyForCaller(typed)!;
         }
 
-        return new EvaluationDetails<T>(
-            typed,
-            matchReason,
-            variant,
-            variantIndex: null,
-            errorCode: null,
-            errorMessage: null,
-            metadata: MetadataFor(match, matchReason));
+        return EvalOutcome<T>.Matched(key, typed, matchReason, match);
     }
 
     // raise: true for the plain typed getters, which apply OnNoDefault.Throw; false for the
@@ -2338,8 +2320,121 @@ public sealed class Quonfig : IQuonfig, IQuonfigDetailsReader
         Func<object?, T> coerce,
         bool raise)
     {
-        var details = TypedDetailsRaw(key, contexts, defaultValue, expected, coerce, out var resolveError);
-        return Resolved(key, defaultValue, details, resolveError, raise);
+        var outcome = EvaluateCore(key, contexts, defaultValue, expected, coerce, out var resolveError);
+        return Resolved(key, defaultValue, ToDetails(outcome), resolveError, raise);
+    }
+
+    // The plain typed getters (raise: true): the same outcome, warnings and exceptions as
+    // Evaluate(..., raise: true).Value, without building an EvaluationDetails (qfg-hcu43.6).
+    private T EvaluateValue<T>(
+        string key,
+        ContextSet? contexts,
+        T defaultValue,
+        EvalValueType expected,
+        Func<object?, T> coerce)
+    {
+        var outcome = EvaluateCore(key, contexts, defaultValue, expected, coerce, out var resolveError);
+        if (resolveError is not null)
+        {
+            WarnReadFailureOnce(key, resolveError);
+            if (defaultValue is null && _opts.OnNoDefault == OnNoDefault.Throw) throw resolveError;
+            return outcome.Value;
+        }
+        CheckOnNoDefault(key, defaultValue, outcome.Reason, outcome.ErrorCode, raise: true);
+        return outcome.Value;
+    }
+
+    private enum OutcomeKind : byte
+    {
+        NotInitialized,
+        NotFound,
+        RowError,
+        NoMatch,
+        Matched,
+    }
+
+    // One evaluation's result before any EvaluationDetails is built (qfg-hcu43.6). Value is the
+    // resolved value, or the fallback for every other kind. The NotInitialized and NotFound
+    // messages are formatted only when read.
+    private readonly struct EvalOutcome<T>
+    {
+        private readonly string? _errorMessage;
+
+        private EvalOutcome(
+            OutcomeKind kind, string key, T value, Reason reason, ErrorCode? errorCode,
+            string? errorMessage, ConfigResponse? config, EvaluationMatch? match)
+        {
+            Kind = kind;
+            Key = key;
+            Value = value;
+            Reason = reason;
+            ErrorCode = errorCode;
+            _errorMessage = errorMessage;
+            Config = config;
+            Match = match;
+        }
+
+        public OutcomeKind Kind { get; }
+
+        public string Key { get; }
+
+        public T Value { get; }
+
+        public Reason Reason { get; }
+
+        public ErrorCode? ErrorCode { get; }
+
+        public ConfigResponse? Config { get; }
+
+        public EvaluationMatch? Match { get; }
+
+        public string? ErrorMessage => Kind switch
+        {
+            OutcomeKind.NotInitialized => "Quonfig client not yet initialized",
+            OutcomeKind.NotFound => FormattableString.Invariant($"config \"{Key}\" not found"),
+            _ => _errorMessage,
+        };
+
+        public static EvalOutcome<T> Error(
+            OutcomeKind kind, string key, T fallback, ErrorCode code, ConfigResponse? config, string? message) =>
+            new(kind, key, fallback, Reason.Error, code, message, config, null);
+
+        public static EvalOutcome<T> NoMatch(string key, T fallback, EvaluationMatch match) =>
+            new(OutcomeKind.NoMatch, key, fallback, Reason.Default, null, null, null, match);
+
+        public static EvalOutcome<T> Matched(string key, T value, Reason reason, EvaluationMatch match) =>
+            new(OutcomeKind.Matched, key, value, reason, null, null, null, match);
+    }
+
+    // Builds the EvaluationDetails TypedDetailsRaw built before qfg-hcu43.6, field for field.
+    private EvaluationDetails<T> ToDetails<T>(in EvalOutcome<T> o)
+    {
+        switch (o.Kind)
+        {
+            case OutcomeKind.NotInitialized:
+            case OutcomeKind.NotFound:
+                return ErrorDetails(o.Key, o.Value, o.ErrorCode!.Value, o.ErrorMessage!);
+            case OutcomeKind.RowError:
+                return RowErrorDetails(o.Config!, o.Value, o.ErrorCode!.Value, o.ErrorMessage!);
+            case OutcomeKind.NoMatch:
+                return EvaluationDetails<T>.WithOwnedMetadata(
+                    o.Value,
+                    Reason.Default,
+                    "default",
+                    null,
+                    null,
+                    null,
+                    MetadataFor(o.Match!, Reason.Default));
+            default:
+                return EvaluationDetails<T>.WithOwnedMetadata(
+                    o.Value,
+                    o.Reason,
+                    VariantFor(o.Reason, o.Match!.RuleIndex, o.Match.WeightedValueIndex),
+                    null,
+                    null,
+                    null,
+                    MetadataFor(o.Match, o.Reason));
+        }
     }
 
     // Malformed-value contract (qfg-2agi.17): a value that cannot be resolved logs a warning once
@@ -2375,12 +2470,18 @@ public sealed class Quonfig : IQuonfig, IQuonfigDetailsReader
 
     private EvaluationDetails<T> ApplyOnNoDefault<T>(string key, T defaultValue, EvaluationDetails<T> details, bool raise)
     {
-        if (details.Reason != Reason.Error || details.ErrorCode != ErrorCode.FlagNotFound) return details;
-        if (defaultValue is not null) return details;
+        CheckOnNoDefault(key, defaultValue, details.Reason, details.ErrorCode, raise);
+        return details;
+    }
+
+    private void CheckOnNoDefault<T>(string key, T defaultValue, Reason reason, ErrorCode? errorCode, bool raise)
+    {
+        if (reason != Reason.Error || errorCode != ErrorCode.FlagNotFound) return;
+        if (defaultValue is not null) return;
         if (_opts.OnNoDefault == OnNoDefault.Throw)
         {
             // Get*Details report FlagNotFound instead of throwing (qfg-2agi.12).
-            if (!raise) return details;
+            if (!raise) return;
             throw new QuonfigKeyNotFoundException(
                 FormattableString.Invariant($"config \"{key}\" not found and no defaultValue supplied"));
         }
@@ -2389,11 +2490,10 @@ public sealed class Quonfig : IQuonfig, IQuonfigDetailsReader
             _logger.LogWarning(
                 "quonfig: config \"{Key}\" not found and no defaultValue supplied; returning default", key);
         }
-        return details;
     }
 
     private EvaluationDetails<T> ErrorDetails<T>(string key, T fallback, ErrorCode code, string message) =>
-        new EvaluationDetails<T>(
+        EvaluationDetails<T>.WithOwnedMetadata(
             fallback,
             Reason.Error,
             "default",
@@ -2404,9 +2504,9 @@ public sealed class Quonfig : IQuonfig, IQuonfigDetailsReader
 
     private EvaluationDetails<T> RowErrorDetails<T>(ConfigResponse cfg, T fallback, ErrorCode code, string message)
     {
-        IReadOnlyDictionary<string, object?> meta = BaseMetadata(
+        var meta = BaseMetadata(
             TryGetId(cfg), cfg.Key, TryGetType(cfg));
-        return new EvaluationDetails<T>(
+        return EvaluationDetails<T>.WithOwnedMetadata(
             fallback,
             Reason.Error,
             "default",
@@ -2416,7 +2516,7 @@ public sealed class Quonfig : IQuonfig, IQuonfigDetailsReader
             meta);
     }
 
-    private IReadOnlyDictionary<string, object?> BaseMetadata(string? configId, string? configKey, string? configType)
+    private Dictionary<string, object?> BaseMetadata(string? configId, string? configKey, string? configType)
     {
         var m = new Dictionary<string, object?>(StringComparer.Ordinal);
         if (!string.IsNullOrEmpty(configId)) m["configId"] = configId;
@@ -2426,7 +2526,7 @@ public sealed class Quonfig : IQuonfig, IQuonfigDetailsReader
         return m;
     }
 
-    private IReadOnlyDictionary<string, object?> MetadataFor(EvaluationMatch match, Reason reason)
+    private Dictionary<string, object?> MetadataFor(EvaluationMatch match, Reason reason)
     {
         var m = new Dictionary<string, object?>(StringComparer.Ordinal);
         if (!string.IsNullOrEmpty(match.ConfigId)) m["configId"] = match.ConfigId;
@@ -2559,16 +2659,16 @@ public sealed class Quonfig : IQuonfig, IQuonfigDetailsReader
 
     private string? LookupLogLevel(string configKey, ContextSet ctx)
     {
-        var details = TypedDetailsRaw<string?>(configKey, ctx, null, EvalValueType.String, CoerceString);
-        if (details.Reason == Reason.Error) return null;
-        return details.Value;
+        var outcome = EvaluateCore<string?>(configKey, ctx, null, EvalValueType.String, CoerceString, out _);
+        if (outcome.Reason == Reason.Error) return null;
+        return outcome.Value;
     }
 
     // ---------------- Coercion helpers ----------------
 
     // The coercers run after IsCompatible, so they see only a value of the requested type (or a
     // safe int<->double conversion). A payload of any other CLR type is a malformed stored value
-    // and throws FormatException / InvalidCastException, which TypedDetailsRaw reports as
+    // and throws FormatException / InvalidCastException, which EvaluateCore reports as
     // QuonfigCoercionException (qfg-zvyy). None of them parse strings.
     private static string? CoerceString(object? payload) => payload switch
     {
