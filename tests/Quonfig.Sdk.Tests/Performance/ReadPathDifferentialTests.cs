@@ -54,7 +54,7 @@ public sealed class ReadPathDifferentialTests : IDisposable
 
         AssertSame(oldReads, newReads, "read");
         AssertSame(oldWindows, newWindows, "telemetry window");
-        Assert.True(newWindows.Count(w => w.Contains("\"exampleContexts\"", StringComparison.Ordinal)) >= 3,
+        Assert.True(newWindows.Count(w => w.IndexOf("\"exampleContexts\"", StringComparison.Ordinal) >= 0) >= 3,
             "too few telemetry windows carried example contexts to compare anything");
     }
 
@@ -79,7 +79,7 @@ public sealed class ReadPathDifferentialTests : IDisposable
             $"only {newPath.SkippedSummaryCount} summary observations were skipped; the fast path is not exercised");
         Assert.True(newPath.ExampleContexts!.FastKeyCount >= 1_000,
             $"only {newPath.ExampleContexts.FastKeyCount} example keys took the fast path; it is not exercised");
-        Assert.True(newWindows.Count(w => w.Contains("\"summaries\":{", StringComparison.Ordinal)) >= 3,
+        Assert.True(newWindows.Count(w => w.IndexOf("\"summaries\":{", StringComparison.Ordinal) >= 0) >= 3,
             "too few telemetry windows carried evaluation summaries to compare anything");
     }
 
