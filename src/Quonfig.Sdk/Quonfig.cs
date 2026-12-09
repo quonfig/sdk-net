@@ -2682,33 +2682,101 @@ public sealed class Quonfig : IQuonfig, IQuonfigDetailsReader
 
     private string? ResolveLogLevelString(string loggerPath, ContextSet? userCtx)
     {
-        // The caller's contexts with the logging context on top, layered rather than copied
-        // (qfg-hcu43.6). EvaluateCore layers the global context under both.
-        var loggingCtx = new ContextProperties();
-        loggingCtx["key"] = new ContextValueString(loggerPath);
-        var loggerOnly = new ContextSet { [LoggingContextName] = loggingCtx };
-        var withLoggerCtx = UseMergedContextsForTesting
-            ? MergeContexts(userCtx, loggerOnly)!
-            : ContextSet.Layer(userCtx, loggerOnly)!;
+        var store = _store;
+        if (store is null || _evaluator is null) return null; // not initialized: every lookup misses
 
+        // Only the keys that exist are evaluated, in the same order as the walk below always went;
+        // a key that does not exist could only miss (qfg-hcu43.6).
+        var path = LogLevelPathFor(store, loggerPath);
+        if (path.ExistingKeys.Length == 0) return null;
+
+        // The caller's contexts with the logging context on top, layered rather than copied.
+        // EvaluateCore layers the global context under both.
+        var withLoggerCtx = UseMergedContextsForTesting
+            ? MergeContexts(userCtx, path.LoggerContext)!
+            : ContextSet.Layer(userCtx, path.LoggerContext)!;
+
+        for (int i = 0; i < path.ExistingKeys.Length; i++)
+        {
+            var resolved = LookupLogLevel(path.ExistingKeys[i], withLoggerCtx);
+            if (resolved is not null) return resolved;
+        }
+        return null;
+    }
+
+    // Per logger path: the keys to look up, most specific first, that exist in one store snapshot,
+    // and the logging context ({ "quonfig-sdk-logging": { "key": path } }). With LoggerKey set the
+    // only key is LoggerKey; otherwise it is the path, then each parent ("a.b.c", "a.b", "a"), then "".
+    // Existence is all that is cached, never an evaluated level, and a new snapshot (any install)
+    // starts a new cache.
+    private sealed class LogLevelPath
+    {
+        public LogLevelPath(string[] existingKeys, ContextSet loggerContext)
+        {
+            ExistingKeys = existingKeys;
+            LoggerContext = loggerContext;
+        }
+
+        public string[] ExistingKeys { get; }
+
+        public ContextSet LoggerContext { get; }
+    }
+
+    private sealed class LogLevelPathCache
+    {
+        public LogLevelPathCache(object snapshot) => Snapshot = snapshot;
+
+        public object Snapshot { get; }
+
+        public System.Collections.Concurrent.ConcurrentDictionary<string, LogLevelPath> Paths { get; } =
+            new(StringComparer.Ordinal);
+
+        // Approximate: ConcurrentDictionary.Count takes every lock, so count additions instead.
+        public int Added;
+    }
+
+    // Logger paths are usually a fixed set of categories; a caller passing unbounded distinct
+    // paths stops filling the cache here and pays the uncached walk for the rest.
+    private const int MaxCachedLoggerPaths = 4096;
+
+    private volatile LogLevelPathCache? _logLevelPaths;
+
+    private LogLevelPath LogLevelPathFor(ConfigStore store, string loggerPath)
+    {
+        var snapshot = store.Snapshot;
+        var cache = _logLevelPaths;
+        if (cache is null || !ReferenceEquals(cache.Snapshot, snapshot))
+        {
+            cache = new LogLevelPathCache(snapshot);
+            _logLevelPaths = cache;
+        }
+        if (cache.Paths.TryGetValue(loggerPath, out var path)) return path;
+
+        var existing = new List<string>();
         if (!string.IsNullOrEmpty(_opts.LoggerKey))
         {
-            return LookupLogLevel(_opts.LoggerKey!, withLoggerCtx);
+            if (snapshot.ContainsKey(_opts.LoggerKey!)) existing.Add(_opts.LoggerKey!);
         }
-
-        string key = loggerPath;
-        while (true)
+        else
         {
-            var resolved = LookupLogLevel(key, withLoggerCtx);
-            if (resolved is not null) return resolved;
-            if (key.Length == 0) return null;
-#if NETSTANDARD2_0
-            int dot = key.LastIndexOf('.');
-#else
-            int dot = key.LastIndexOf('.');
-#endif
-            key = dot < 0 ? string.Empty : key.Substring(0, dot);
+            string key = loggerPath;
+            while (true)
+            {
+                if (snapshot.ContainsKey(key)) existing.Add(key);
+                if (key.Length == 0) break;
+                int dot = key.LastIndexOf('.');
+                key = dot < 0 ? string.Empty : key.Substring(0, dot);
+            }
         }
+        var loggingCtx = new ContextProperties();
+        loggingCtx["key"] = new ContextValueString(loggerPath);
+        path = new LogLevelPath(existing.ToArray(), new ContextSet { [LoggingContextName] = loggingCtx });
+
+        if (Interlocked.Increment(ref cache.Added) <= MaxCachedLoggerPaths)
+        {
+            cache.Paths.TryAdd(loggerPath, path);
+        }
+        return path;
     }
 
     private string? LookupLogLevel(string configKey, ContextSet ctx)

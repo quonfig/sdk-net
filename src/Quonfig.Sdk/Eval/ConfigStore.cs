@@ -29,6 +29,10 @@ public sealed class ConfigStore
         return snapshot.TryGetValue(key, out var row) ? row : null;
     }
 
+    // The current map. A new object after every Update, so the client can tell when a cache built
+    // from it is stale (qfg-hcu43.6).
+    internal ImmutableDictionary<string, ConfigResponse> Snapshot => Volatile.Read(ref _byKey);
+
     /// <summary>Snapshot of all keys currently in the store. Stable for the caller, even if a writer publishes mid-iteration.</summary>
     public IReadOnlyList<string> Keys()
     {
