@@ -50,6 +50,9 @@ API change and no change to any returned value or telemetry payload.
     so `IsEnabled` no longer copies the `ExecutionContext` twice per call.
 - CI pins integration-test-data at `v2026.12.09` (adds `bench/` and `corpus/golden-v1/`; no
   existing case changed).
+- CI: a weekly Bench workflow (`.github/workflows/bench.yaml`, Monday 11:30 UTC and by hand) runs
+  `scripts/bench.sh`, keeps the JSON lines as an artifact for 90 days, writes them to the job
+  summary and posts the headline cases to Slack (qfg-hcu43.8). Never a PR check. CI only.
 
 ## 2.3.0 - 2026-11-30
 

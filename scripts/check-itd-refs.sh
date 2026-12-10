@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
 # Fail when the integration-test-data checkouts across this repo's workflows pin different refs
-# (qfg-6vno.7). test.yaml (unit), release.yaml, chaos.yaml and failover-chaos.yaml must all run
-# against one ITD tag, or chaos runs against an older contract than the code was written to.
+# (qfg-6vno.7). test.yaml (unit), release.yaml, chaos.yaml, failover-chaos.yaml and bench.yaml must
+# all run against one ITD tag, or chaos runs against an older contract than the code was written to.
 #
 # Usage: scripts/check-itd-refs.sh [workflows-dir]   (default: .github/workflows)
 
