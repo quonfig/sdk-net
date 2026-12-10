@@ -52,7 +52,7 @@ jobs:
           path: integration-test-data
           # One ITD tag per repo: keep this equal to test.yaml, release.yaml, chaos.yaml and
           # failover-chaos.yaml (scripts/check-itd-refs.sh, run by test.yaml, enforces it).
-          ref: v2026.12.09  # qfg-hcu43.6: adds bench/ and corpus/golden-v1/ (additive)
+          ref: v2026.12.10  # qfg-8seuf.29: drops decryptWith cases, adds qf1 future-entry vectors and pre-ready getter cases
 
       - name: Record SDK version
         id: meta

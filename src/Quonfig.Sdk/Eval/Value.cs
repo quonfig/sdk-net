@@ -4,10 +4,8 @@ namespace Quonfig.Sdk.Eval;
 
 /// <summary>
 /// Universal value wrapper used by the evaluator and the <see cref="Resolver"/>. Mirrors sdk-java's
-/// <c>com.quonfig.sdk.eval.Value</c>: a discriminated union over <see cref="ValueType"/> plus two
-/// orthogonal flags — <see cref="Confidential"/> (the value is a secret and should be redacted in
-/// telemetry) and <see cref="DecryptWith"/> (the old secret format's key-config pointer; no longer
-/// read: a value carrying it fails to resolve).
+/// <c>com.quonfig.sdk.eval.Value</c>: a discriminated union over <see cref="ValueType"/> plus the
+/// <see cref="Confidential"/> flag (the value is a secret and should be redacted in telemetry).
 ///
 /// <para>The runtime CLR type of <see cref="Payload"/> depends on <see cref="Type"/> — see the
 /// per-enum-value docs on <see cref="ValueType"/>.</para>
@@ -23,24 +21,15 @@ public sealed class Value : IEquatable<Value>
     /// <summary>Whether the value is a secret — used by telemetry to decide whether to redact.</summary>
     public bool Confidential { get; }
 
-    /// <summary>
-    /// The old secret format's pointer to the config holding its AES-GCM key. This SDK no longer
-    /// decrypts that format: a value with a non-empty <see cref="DecryptWith"/> fails to resolve
-    /// with <see cref="Exceptions.QuonfigDecryptionException"/>. Secrets are qf1 values in
-    /// <c>secrets/</c>.
-    /// </summary>
-    public string? DecryptWith { get; }
+    /// <summary>Initializes a plain (non-confidential) value.</summary>
+    public Value(ValueType type, object? payload) : this(type, payload, false) { }
 
-    /// <summary>Initializes a plain (non-confidential, non-encrypted) value.</summary>
-    public Value(ValueType type, object? payload) : this(type, payload, false, null) { }
-
-    /// <summary>Initializes a value with explicit confidentiality / decryption-pointer flags.</summary>
-    public Value(ValueType type, object? payload, bool confidential, string? decryptWith)
+    /// <summary>Initializes a value with an explicit confidentiality flag.</summary>
+    public Value(ValueType type, object? payload, bool confidential)
     {
         Type = type;
         Payload = payload;
         Confidential = confidential;
-        DecryptWith = decryptWith;
     }
 
     /// <summary>
@@ -58,13 +47,13 @@ public sealed class Value : IEquatable<Value>
     /// </summary>
     internal string? DurationText { get; private set; }
 
-    internal static Value ParsedDuration(TimeSpan parsed, string text, bool confidential, string? decryptWith) =>
-        new(ValueType.Duration, parsed, confidential, decryptWith) { DurationText = text };
+    internal static Value ParsedDuration(TimeSpan parsed, string text, bool confidential) =>
+        new(ValueType.Duration, parsed, confidential) { DurationText = text };
 
     // A decrypted qf1 secret: confidential, and its telemetry marker is computed over the stored
     // ciphertext string (spec 13.5), whatever the stored value's own confidential flag says.
     internal static Value Decrypted(string plaintext, Value stored) =>
-        new(ValueType.String, plaintext, true, null)
+        new(ValueType.String, plaintext, true)
         {
             StoredReportableValue = Resolver.RedactedMarker(stored.Payload as string ?? ""),
         };
@@ -74,7 +63,6 @@ public sealed class Value : IEquatable<Value>
         other is not null
         && Type == other.Type
         && Confidential == other.Confidential
-        && string.Equals(DecryptWith, other.DecryptWith, StringComparison.Ordinal)
         && Equals(Payload, other.Payload);
 
     /// <inheritdoc/>
@@ -88,11 +76,6 @@ public sealed class Value : IEquatable<Value>
             int h = (int)Type;
             h = (h * 31) ^ (Payload?.GetHashCode() ?? 0);
             h = (h * 31) ^ Confidential.GetHashCode();
-#if NETSTANDARD2_0
-            h = (h * 31) ^ (DecryptWith?.GetHashCode() ?? 0);
-#else
-            h = (h * 31) ^ (DecryptWith?.GetHashCode(StringComparison.Ordinal) ?? 0);
-#endif
             return h;
         }
     }

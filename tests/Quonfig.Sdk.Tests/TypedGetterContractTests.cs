@@ -47,9 +47,11 @@ public sealed class TypedGetterContractTests : IDisposable
         Write("k.b", "string", "{ \"type\": \"string\", \"value\": \"slow\" }");
         Write("env.missing.bool", "bool",
             "{ \"type\": \"provided\", \"value\": { \"source\": \"ENV_VAR\", \"lookup\": \"QFG_TEST_TYPED_UNSET\" } }");
-        Write("secret.key", "string", "{ \"type\": \"string\", \"value\": \"" + new string('a', 64) + "\" }");
-        Write("secret.bad", "string",
-            "{ \"type\": \"string\", \"value\": \"00--00--00\", \"confidential\": true, \"decryptWith\": \"secret.key\" }");
+        // A secret that is not a qf1 value: reading it fails with QuonfigDecryptionException.
+        var secrets = Path.Combine(_root, "secrets");
+        Directory.CreateDirectory(secrets);
+        File.WriteAllText(Path.Combine(secrets, "secret.bad.json"), Config("secret.bad", "string",
+            "{ \"type\": \"string\", \"value\": \"00--00--00\", \"confidential\": true }"));
         // A flag whose only rule targets a user that never matches: no rule matches, no fallback.
         File.WriteAllText(Path.Combine(dir, "flag.nomatch.json"),
             "{ \"id\": \"2\", \"key\": \"flag.nomatch\", \"type\": \"feature_flag\", \"valueType\": \"bool\", " +

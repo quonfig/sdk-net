@@ -60,6 +60,11 @@ contract every Quonfig SDK follows.
   value. A wrong-type value is `ErrorCode = TypeMismatch`; a value of the right type that does
   not parse (a malformed ENV_VAR value, a malformed stored int, double or duration) is
   `ErrorCode = ParseError`.
+- **Before the client has config.** A getter called before the first config loads (init still
+  pending, or it failed under `OnInitFailure.Continue`) never blocks and never throws because of
+  readiness. Plain getters return your `defaultValue`, and without one `OnNoDefault` applies
+  exactly as for a missing key; `IsFeatureEnabled` returns `false`; `Get*Details` report
+  `Reason = Error` and `ErrorCode = ProviderNotReady` (before 3.0.0, `FlagNotFound`).
 
 ### Untyped details: `EvaluateDetails`
 
@@ -93,7 +98,10 @@ read it with `GetString` like any other config; the SDK decrypts it on each read
 - **Keys come from env vars named by the keyset.** A value encrypted to keyset
   `QUONFIG_KEYSET_PROD` is opened with the private key entries in the env var
   `QUONFIG_KEYSET_PROD` (a comma-separated list of `qf1-priv-...` entries; spaces, tabs and
-  newlines around entries are ignored). Names must match `QUONFIG_KEYSET` or
+  newlines around entries are ignored). An entry that is a private key of a later format
+  (`qf2-priv-...`, `qf3-priv-...`, any `qfN-priv-` with N above 1) is skipped with one warning
+  naming the keyset, the entry's position and its version, so you can add a newer key next to
+  your qf1 keys before every service reads it (from 3.0.0). Names must match `QUONFIG_KEYSET` or
   `QUONFIG_KEYSET_<A-Z0-9>...`; the SDK never reads any other variable for a secret. The SDK
   reads env vars through `QuonfigOptions.EnvLookup` when you set it.
 - **A missing or wrong key fails that read only.** Startup, config updates and every other key
@@ -105,9 +113,7 @@ read it with `GetString` like any other config; the SDK decrypts it on each read
   mismatch and never shows the value.
 - **Telemetry** reports a secret evaluation with type `secret` and the value redacted
   (`*****` + a hash of the stored ciphertext); the plaintext is never sent or logged.
-- **The old `decryptWith` format is no longer read.** A value that still carries `decryptWith`
-  (any non-empty value) fails with `QuonfigDecryptionException` instead of being decrypted. In
-  datadir mode `secrets/` is read last, so a secret shadows an old `configs/` copy with the same
+- In datadir mode `secrets/` is read last, so a secret shadows a `configs/` copy with the same
   key.
 - **Minimum SDK version: 2.3.0.** A workspace that stores secrets in `secrets/` needs
   Quonfig.Sdk 2.3.0 or newer, in both API (delivery) mode and datadir mode. An older Quonfig.Sdk does not fail on a secret: over the wire (SSE / HTTP) it returns the raw
@@ -132,7 +138,9 @@ jittered backoff; then `OnInitFailure` decides:
 - `InitTimeout` of zero or below (including `Timeout.InfiniteTimeSpan`) means "try once": exactly one
   fetch attempt, then the policy above applies immediately. It never means "no deadline".
 - A client you keep after a caught failure keeps retrying in the background and heals. Watch
-  `client.IsReady` / `WaitForReadyAsync()` for readiness.
+  `IsReady` / `WaitForReadyAsync(cancellationToken)` for readiness; both are on `IQuonfig`, so
+  code that gets the client from DI needs no cast. A cancelled token throws
+  `OperationCanceledException`.
 - Init log lines and init exceptions name the failing hosts (`host:port`) and HTTP statuses, never the
   SDK key, URL credentials (`user:pass@`) or response bodies.
 
@@ -218,6 +226,11 @@ or `QUONFIG_DEV_CONTEXT=false`.
 `Debug` only. The first batch actually dropped logs one `Warning` with the last POST result and
 queue depth; further drops log at `Debug` with a summary `Warning` at most every 10 minutes; the
 first success after failures logs one `Information` line.
+
+**Flush.** `FlushAsync()` (on `IQuonfig`) sends the current window now instead of at the next
+tick: it waits for an in-flight POST, then runs one tick, so a failed send is kept and resent like
+any other. It never throws on a telemetry failure and does nothing when telemetry is off or the
+client is closed.
 
 **Shutdown.** `CloseAsync()` / `DisposeAsync()` sends the current window once with a 5s deadline,
 does not resend kept batches, and never blocks shutdown on a slow telemetry endpoint.

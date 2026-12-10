@@ -154,35 +154,34 @@ public static class ConfigRowParser
         var typeStr = TryGetString(el, "type") ?? "";
         bool confidential = el.TryGetProperty("confidential", out var confEl)
             && confEl.ValueKind == JsonValueKind.True;
-        string? decryptWith = DecryptWithOf(el);
 
         if (!el.TryGetProperty("value", out var valueEl))
         {
-            return new Value(ParseValueType(typeStr), null, confidential, decryptWith);
+            return new Value(ParseValueType(typeStr), null, confidential);
         }
 
         switch (typeStr)
         {
             case "bool":
-                return new Value(ValueType.Bool, valueEl.ValueKind == JsonValueKind.True, confidential, decryptWith);
+                return new Value(ValueType.Bool, valueEl.ValueKind == JsonValueKind.True, confidential);
             case "int":
             case "long":
-                if (valueEl.ValueKind == JsonValueKind.Number && valueEl.TryGetInt64(out var l)) return new Value(ValueType.Int, l, confidential, decryptWith);
-                if (valueEl.ValueKind == JsonValueKind.String && long.TryParse(valueEl.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var ls)) return new Value(ValueType.Int, ls, confidential, decryptWith);
+                if (valueEl.ValueKind == JsonValueKind.Number && valueEl.TryGetInt64(out var l)) return new Value(ValueType.Int, l, confidential);
+                if (valueEl.ValueKind == JsonValueKind.String && long.TryParse(valueEl.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var ls)) return new Value(ValueType.Int, ls, confidential);
                 // A malformed int (qfg-zvyy, qfg-zqoh) keeps its raw text so loading never fails and
                 // the typed getter reports it as unable to coerce, the same as a malformed duration.
-                return new Value(ValueType.Int, RawText(valueEl), confidential, decryptWith);
+                return new Value(ValueType.Int, RawText(valueEl), confidential);
             case "double":
-                if (valueEl.ValueKind == JsonValueKind.Number) return new Value(ValueType.Double, valueEl.GetDouble(), confidential, decryptWith);
-                if (valueEl.ValueKind == JsonValueKind.String && double.TryParse(valueEl.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var d)) return new Value(ValueType.Double, d, confidential, decryptWith);
+                if (valueEl.ValueKind == JsonValueKind.Number) return new Value(ValueType.Double, valueEl.GetDouble(), confidential);
+                if (valueEl.ValueKind == JsonValueKind.String && double.TryParse(valueEl.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var d)) return new Value(ValueType.Double, d, confidential);
                 // A malformed double keeps its raw text, like a malformed int (qfg-zvyy).
-                return new Value(ValueType.Double, RawText(valueEl), confidential, decryptWith);
+                return new Value(ValueType.Double, RawText(valueEl), confidential);
             case "string":
-                return new Value(ValueType.String, valueEl.GetString() ?? "", confidential, decryptWith);
+                return new Value(ValueType.String, valueEl.GetString() ?? "", confidential);
             case "string_list":
-                return new Value(ValueType.StringList, ParseStringList(valueEl), confidential, decryptWith);
+                return new Value(ValueType.StringList, ParseStringList(valueEl), confidential);
             case "log_level":
-                return new Value(ValueType.LogLevel, valueEl.GetString() ?? "", confidential, decryptWith);
+                return new Value(ValueType.LogLevel, valueEl.GetString() ?? "", confidential);
             case "duration":
                 {
                     // A valid value is parsed once here. A malformed one (qfg-2agi.12) keeps its raw
@@ -190,22 +189,22 @@ public static class ConfigRowParser
                     // contract (default + warn once; Throw mode raises) when it is read.
                     var s = valueEl.ValueKind == JsonValueKind.String ? valueEl.GetString() ?? "" : valueEl.GetRawText();
                     return IsoDuration.TryParse(s, out var ts)
-                        ? Value.ParsedDuration(ts, s, confidential, decryptWith)
-                        : new Value(ValueType.Duration, s, confidential, decryptWith);
+                        ? Value.ParsedDuration(ts, s, confidential)
+                        : new Value(ValueType.Duration, s, confidential);
                 }
             case "json":
-                return new Value(ValueType.Json, ConvertJson(valueEl), confidential, decryptWith);
+                return new Value(ValueType.Json, ConvertJson(valueEl), confidential);
             case "int_range":
                 // Criterion-only type. Modeled as ValueType.Json with a {start,end} dictionary —
                 // the IN_INT_RANGE operator reads it that way.
-                return new Value(ValueType.Json, ConvertJson(valueEl), confidential, decryptWith);
+                return new Value(ValueType.Json, ConvertJson(valueEl), confidential);
             case "weighted_values":
-                return new Value(ValueType.WeightedValues, ParseWeighted(valueEl), confidential, decryptWith);
+                return new Value(ValueType.WeightedValues, ParseWeighted(valueEl), confidential);
             case "provided":
-                return new Value(ValueType.Provided, ParseProvided(valueEl), confidential, decryptWith);
+                return new Value(ValueType.Provided, ParseProvided(valueEl), confidential);
             default:
                 // Unknown wire type — store the raw JSON element so callers can introspect.
-                return new Value(ValueType.String, ConvertJson(valueEl), confidential, decryptWith);
+                return new Value(ValueType.String, ConvertJson(valueEl), confidential);
         }
     }
 
@@ -279,27 +278,6 @@ public static class ConfigRowParser
         "provided" => ValueType.Provided,
         _ => ValueType.String,
     };
-
-    // The old secret format's decryptWith, recorded whenever it is present, non-null and not the
-    // empty string, whatever its JSON kind (1, true, {}, [] ...): qf1 spec 13.3 R1 fails every such
-    // value, so a non-string decryptWith must not be silently dropped. A string keeps its text; any
-    // other kind keeps its raw JSON.
-    private static string? DecryptWithOf(JsonElement el)
-    {
-        if (el.ValueKind != JsonValueKind.Object) return null;
-        if (!el.TryGetProperty("decryptWith", out var v)) return null;
-        switch (v.ValueKind)
-        {
-            case JsonValueKind.Null:
-            case JsonValueKind.Undefined:
-                return null;
-            case JsonValueKind.String:
-                var s = v.GetString();
-                return string.IsNullOrEmpty(s) ? null : s;
-            default:
-                return v.GetRawText();
-        }
-    }
 
     private static string? TryGetString(JsonElement el, string name)
     {

@@ -70,6 +70,8 @@ public sealed class Quonfig : IQuonfig, IQuonfigDetailsReader
     // per key per client.
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _regexTimeoutWarned =
         new(StringComparer.Ordinal);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _keysetWarned =
+        new(StringComparer.Ordinal);
 
     // 1 once a telemetry failure on the evaluation path has been logged (qfg-goi1.2.15).
     private int _telemetryFailureLogged;
@@ -340,10 +342,10 @@ public sealed class Quonfig : IQuonfig, IQuonfigDetailsReader
                     options.Environment);
             }
             // Install an empty store immediately so getters called before init finishes (or
-            // after init fails under OnInitFailure.ReturnDefaults) surface FlagNotFound for any
-            // key — letting the OnNoDefault policy fire — instead of a "not yet initialized"
-            // general error. Cross-SDK contract: pre-init getters return the supplied default
-            // or throw via OnNoDefault, never silently swallow the request.
+            // after init fails under OnInitFailure.Continue) serve the default for any key: plain
+            // getters let the OnNoDefault policy fire, and Get*Details report ProviderNotReady.
+            // Cross-SDK contract: pre-init getters return the supplied default or throw via
+            // OnNoDefault, never silently swallow the request.
             InstallEmptyStoreIfNeeded();
             // Kick off background HTTP init. The constructor returns immediately; callers
             // await InitAsync() to know when it finished (or when the OnInitFailure policy
@@ -363,21 +365,28 @@ public sealed class Quonfig : IQuonfig, IQuonfigDetailsReader
     public Task InitAsync(CancellationToken cancellationToken = default) =>
         AwaitWithCancellationAsync(_initTcs.Task, cancellationToken);
 
-    /// <summary>
-    /// True once the client holds a config from Quonfig (the first network install, or the datadir /
-    /// datafile load). Under <see cref="OnInitFailure.Wait"/>, wire a readiness probe to this so the
-    /// orchestrator holds traffic until config lands. Stays false while a client that hit
-    /// <see cref="OnInitFailure.Continue"/> (or a caught <see cref="OnInitFailure.Fail"/>) serves code
-    /// defaults, and flips to true when the background retry heals.
-    /// </summary>
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Under <see cref="OnInitFailure.Wait"/>, wire a readiness probe to this so the orchestrator
+    /// holds traffic until config lands. A caught <see cref="OnInitFailure.Fail"/> also leaves it
+    /// false until the background retry heals.
+    /// </remarks>
     public bool IsReady => _readyTcs.Task.IsCompleted;
 
-    /// <summary>
-    /// Completes when <see cref="IsReady"/> becomes true, whatever <see cref="OnInitFailure"/> is set
-    /// to; it never throws an init error. Pass a <paramref name="cancellationToken"/> to bound the wait.
-    /// </summary>
+    /// <inheritdoc/>
     public Task WaitForReadyAsync(CancellationToken cancellationToken = default) =>
         AwaitWithCancellationAsync(_readyTcs.Task, cancellationToken);
+
+    /// <inheritdoc/>
+    public Task FlushAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var reporter = _telemetryReporter;
+        if (reporter is null) return Task.CompletedTask;
+        // The reporter's flush never throws on a transport failure; the caller's token bounds only
+        // the caller's wait, so a cancelled wait leaves the send to finish in the background.
+        return AwaitWithCancellationAsync(reporter.FlushAsync(CancellationToken.None), cancellationToken);
+    }
 
     private static async Task AwaitWithCancellationAsync(Task task, CancellationToken cancellationToken)
     {
@@ -572,9 +581,9 @@ public sealed class Quonfig : IQuonfig, IQuonfigDetailsReader
         }
         else if (details.Reason == Reason.Default || (details.Reason == Reason.Error && details.ErrorCode != ErrorCode.General))
         {
-            // Default: the flag exists but no rule matched. Error: not found or type mismatch
-            // without a QuonfigException (none today). ErrorCode.General without a resolveError is
-            // "not yet initialized" or a contained evaluator crash; neither names a broken key.
+            // Default: the flag exists but no rule matched. Error: not found, not ready (no config
+            // yet) or type mismatch without a QuonfigException. ErrorCode.General without a
+            // resolveError is a contained evaluator crash, which names no broken key.
             if (_resolveErrorWarned.TryAdd(key, 0))
             {
                 _logger.LogWarning(
@@ -2164,13 +2173,18 @@ public sealed class Quonfig : IQuonfig, IQuonfigDetailsReader
         var evaluator = _evaluator;
         if (store is null || evaluator is null)
         {
-            return EvalOutcome<T>.Error(OutcomeKind.NotInitialized, key, fallback, ErrorCode.General, null, null);
+            return EvalOutcome<T>.Error(OutcomeKind.NotReady, key, fallback, ErrorCode.ProviderNotReady, null, null);
         }
 
         var cfg = store.Get(key);
         if (cfg is null)
         {
-            return EvalOutcome<T>.Error(OutcomeKind.NotFound, key, fallback, ErrorCode.FlagNotFound, null, null);
+            // Before the first config loads the store is the empty one installed in the
+            // constructor: every key is missing because the client is not ready, not because the
+            // key does not exist (qfg-8seuf.29.19). Checked only on the missing-key path.
+            return _readyTcs.Task.IsCompleted
+                ? EvalOutcome<T>.Error(OutcomeKind.NotFound, key, fallback, ErrorCode.FlagNotFound, null, null)
+                : EvalOutcome<T>.Error(OutcomeKind.NotReady, key, fallback, ErrorCode.ProviderNotReady, null, null);
         }
 
         // Global, then bound / per-call, layered without copying (qfg-hcu43.6): a named context in
@@ -2378,7 +2392,7 @@ public sealed class Quonfig : IQuonfig, IQuonfigDetailsReader
 
     private enum OutcomeKind : byte
     {
-        NotInitialized,
+        NotReady,
         NotFound,
         RowError,
         NoMatch,
@@ -2386,7 +2400,7 @@ public sealed class Quonfig : IQuonfig, IQuonfigDetailsReader
     }
 
     // One evaluation's result before any EvaluationDetails is built (qfg-hcu43.6). Value is the
-    // resolved value, or the fallback for every other kind. The NotInitialized and NotFound
+    // resolved value, or the fallback for every other kind. The NotReady and NotFound
     // messages are formatted only when read.
     private readonly struct EvalOutcome<T>
     {
@@ -2422,7 +2436,7 @@ public sealed class Quonfig : IQuonfig, IQuonfigDetailsReader
 
         public string? ErrorMessage => Kind switch
         {
-            OutcomeKind.NotInitialized => "Quonfig client not yet initialized",
+            OutcomeKind.NotReady => FormattableString.Invariant($"config \"{Key}\" not evaluated: the Quonfig client has no config yet"),
             OutcomeKind.NotFound => FormattableString.Invariant($"config \"{Key}\" not found"),
             _ => _errorMessage,
         };
@@ -2443,7 +2457,7 @@ public sealed class Quonfig : IQuonfig, IQuonfigDetailsReader
     {
         switch (o.Kind)
         {
-            case OutcomeKind.NotInitialized:
+            case OutcomeKind.NotReady:
             case OutcomeKind.NotFound:
                 return ErrorDetails(o.Key, o.Value, o.ErrorCode!.Value, o.ErrorMessage!);
             case OutcomeKind.RowError:
@@ -2508,7 +2522,9 @@ public sealed class Quonfig : IQuonfig, IQuonfigDetailsReader
 
     private void CheckOnNoDefault<T>(string key, T defaultValue, Reason reason, ErrorCode? errorCode, bool raise)
     {
-        if (reason != Reason.Error || errorCode != ErrorCode.FlagNotFound) return;
+        // Before the client has config a key is as good as missing: OnNoDefault applies exactly as
+        // for a missing key (qfg-8seuf.29.19).
+        if (reason != Reason.Error || (errorCode != ErrorCode.FlagNotFound && errorCode != ErrorCode.ProviderNotReady)) return;
         if (defaultValue is not null) return;
         if (_opts.OnNoDefault == OnNoDefault.Throw)
         {
@@ -2898,6 +2914,7 @@ public sealed class Quonfig : IQuonfig, IQuonfigDetailsReader
             ? new Evaluator(store)
             : new Evaluator(store, new Resolver.EnvLookup(_opts.EnvLookup));
         evaluator.OnRegexTimeout = WarnRegexTimeoutOnce;
+        evaluator.OnKeysetWarning = WarnKeysetOnce;
         return evaluator;
     }
 
@@ -2909,6 +2926,15 @@ public sealed class Quonfig : IQuonfig, IQuonfigDetailsReader
         _logger.LogWarning(
             "quonfig: config \"{Key}\": a regex match on property \"{Property}\" timed out; the criterion is treated as not matching. Later timeouts for this config are not logged",
             configKey, propertyName);
+    }
+
+    // A qf1 keyset env var holding private keys of a later qf version (skipped, spec 6.2 step 4).
+    // The text names the keyset, positions and versions only, never key material. Each distinct
+    // warning is logged once per client: a reload builds a new evaluator that parses keysets again.
+    private void WarnKeysetOnce(string message)
+    {
+        if (!_keysetWarned.TryAdd(message, 0)) return;
+        _logger.LogWarning("{Message}", message);
     }
 
     private void LogTelemetryFailureOnce(Exception ex)

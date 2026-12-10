@@ -48,8 +48,11 @@ public sealed class EvaluationDetailsTests
     [Fact]
     public void ErrorCode_EnumHasExpectedSet()
     {
+        // Appended members keep the existing values (ParseError in 2.2.0, ProviderNotReady in 3.0.0).
         System.Enum.GetNames(typeof(ErrorCode))
-            .Should().BeEquivalentTo("FlagNotFound", "TypeMismatch", "General", "ParseError");
+            .Should().Equal("FlagNotFound", "TypeMismatch", "General", "ParseError", "ProviderNotReady");
+        ((int)ErrorCode.ParseError).Should().Be(3);
+        ((int)ErrorCode.ProviderNotReady).Should().Be(4);
     }
 
     [Fact]

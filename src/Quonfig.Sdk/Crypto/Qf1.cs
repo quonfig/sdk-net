@@ -65,6 +65,24 @@ internal sealed class Qf1Ciphertext
     internal byte[] Sealed { get; }
 }
 
+/// <summary>
+/// A keyset env var entry skipped because it is a private key of a later qf version (spec 6.2
+/// step 4): its 1-based position among the non-empty entries and its version prefix
+/// (<c>qf2</c>). Never its body.
+/// </summary>
+internal readonly struct Qf1SkippedEntry
+{
+    internal Qf1SkippedEntry(int position, string version)
+    {
+        Position = position;
+        Version = version;
+    }
+
+    internal int Position { get; }
+
+    internal string Version { get; }
+}
+
 /// <summary>One private key held in a keyset env var, with the public key derived from it.</summary>
 internal sealed class Qf1HeldKey
 {
@@ -150,6 +168,49 @@ internal static class Qf1
     }
 
     private static bool IsUpperOrDigit(char c) => (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+
+    /// <summary>
+    /// Full-string match of <c>^(qf([2-9]|[1-9][0-9]+))-priv-[A-Za-z0-9_-]+$</c> (spec 6.2 step 4):
+    /// a private key of a later qf version. Returns the version prefix (<c>qf2</c>) or null. Plain
+    /// character checks, linear in the input. qf0, qf1, a leading zero, upper case, a public entry,
+    /// an empty body or any other character is not a future entry.
+    /// </summary>
+    internal static string? FutureVersionOf(string entry)
+    {
+        if (entry.Length < 3 || entry[0] != 'q' || entry[1] != 'f' || entry[2] < '1' || entry[2] > '9') return null;
+        int i = 3;
+        while (i < entry.Length && entry[i] >= '0' && entry[i] <= '9') i++;
+        if (i == 3 && entry[2] == '1') return null; // qf1 itself is not a later version
+        const string PrivMarker = "-priv-";
+        if (string.CompareOrdinal(entry, i, PrivMarker, 0, PrivMarker.Length) != 0) return null;
+        int body = i + PrivMarker.Length;
+        if (body >= entry.Length) return null;
+        for (int j = body; j < entry.Length; j++)
+        {
+            char c = entry[j];
+            bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
+            if (!ok) return null;
+        }
+        return entry.Substring(0, i);
+    }
+
+    /// <summary>
+    /// The one warning for a keyset parse that skipped future-version entries. Names the keyset
+    /// (shown per spec 9.2), the positions and the versions only.
+    /// </summary>
+    internal static string SkippedEntriesWarning(string name, IReadOnlyList<Qf1SkippedEntry> skipped)
+    {
+        var where = new StringBuilder();
+        for (int i = 0; i < skipped.Count; i++)
+        {
+            if (i > 0) where.Append(", ");
+            where.Append("entry ").Append(skipped[i].Position.ToString(CultureInfo.InvariantCulture))
+                .Append(" (").Append(skipped[i].Version).Append(')');
+        }
+        bool one = skipped.Count == 1;
+        return "quonfig: " + ShowName(name) + " " + where + (one ? " is a private key" : " are private keys") +
+            " of a newer secret format than this SDK version reads; " + (one ? "it is" : "they are") + " ignored";
+    }
 
     /// <summary>
     /// A VALID keyset name as error text shows it: at most 64 characters, then <c>...</c>
@@ -253,9 +314,21 @@ internal static class Qf1
     /// that refuses X25519.
     /// </remarks>
     internal static IReadOnlyDictionary<string, Qf1HeldKey>? ParseKeyset(
-        string name, string? value, out Qf1Error? error, Func<byte[], Qf1HeldKey>? deriveKey = null)
+        string name, string? value, out Qf1Error? error, Func<byte[], Qf1HeldKey>? deriveKey = null) =>
+        ParseKeyset(name, value, out error, out _, deriveKey);
+
+    /// <summary>
+    /// As <see cref="ParseKeyset(string, string?, out Qf1Error?, Func{byte[], Qf1HeldKey}?)"/>, and
+    /// also reports the future-version private entries it skipped (spec 6.2 step 4). A keyset of
+    /// only future entries parses to zero keys with no error, so a qf1 value on it is
+    /// <c>key_not_held</c>.
+    /// </summary>
+    internal static IReadOnlyDictionary<string, Qf1HeldKey>? ParseKeyset(
+        string name, string? value, out Qf1Error? error, out IReadOnlyList<Qf1SkippedEntry> skipped,
+        Func<byte[], Qf1HeldKey>? deriveKey = null)
     {
         error = null;
+        skipped = Array.Empty<Qf1SkippedEntry>();
         string shown = ShowName(name);
         if (value is null)
         {
@@ -276,8 +349,16 @@ internal static class Qf1
         }
 
         var keys = new Dictionary<string, Qf1HeldKey>(StringComparer.Ordinal);
+        List<Qf1SkippedEntry>? skippedList = null;
         for (int i = 0; i < entries.Count; i++)
         {
+            string? future = FutureVersionOf(entries[i]);
+            if (future is not null)
+            {
+                // A later version's private key: skipped, not parsed, not counted (spec 6.2 step 4).
+                (skippedList ??= new List<Qf1SkippedEntry>()).Add(new Qf1SkippedEntry(i + 1, future));
+                continue;
+            }
             byte[]? raw = ParsePrivateKeyEntry(entries[i]);
             if (raw is null)
             {
@@ -308,6 +389,7 @@ internal static class Qf1
             }
             keys[fp] = derived;
         }
+        if (skippedList is not null) skipped = skippedList;
         return keys;
     }
 
@@ -595,6 +677,13 @@ internal sealed class Qf1Reader
         _deriveKey = deriveKey;
     }
 
+    /// <summary>
+    /// Receives the one warning for a keyset parse that skipped future-version entries (spec 6.2
+    /// step 4). Called on a parse (a cache miss), so once per keyset value, never per read. Null
+    /// drops it.
+    /// </summary>
+    internal Action<string>? OnWarning { get; set; }
+
     /// <summary>How many times a keyset env value has been parsed (cache misses).</summary>
     internal int KeysetParses => Volatile.Read(ref _keysetParses);
 
@@ -667,7 +756,11 @@ internal sealed class Qf1Reader
         }
 
         Interlocked.Increment(ref _keysetParses);
-        var keys = Qf1.ParseKeyset(name, value, out error, _deriveKey);
+        var keys = Qf1.ParseKeyset(name, value, out error, out var skipped, _deriveKey);
+        if (keys is not null && skipped.Count > 0)
+        {
+            OnWarning?.Invoke(Qf1.SkippedEntriesWarning(name, skipped));
+        }
         if (keys is null && error!.Class == Qf1Error.KeysetMissing)
         {
             // Only separators: as good as unset, so never cached.

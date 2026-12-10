@@ -29,6 +29,16 @@ public sealed class Evaluator
     internal Action<string, string>? OnRegexTimeout { get; set; }
 
     /// <summary>
+    /// Receives the warning for a qf1 keyset env var holding private keys of a later qf version
+    /// (skipped, spec 6.2 step 4). Forwards to this evaluator's <see cref="Resolver"/>.
+    /// </summary>
+    internal Action<string>? OnKeysetWarning
+    {
+        get => _resolver.OnKeysetWarning;
+        set => _resolver.OnKeysetWarning = value;
+    }
+
+    /// <summary>
     /// Initializes a new evaluator. <paramref name="store"/> is required for
     /// <c>IN_SEG</c>/<c>NOT_IN_SEG</c> recursion and for decryption-key lookup; if null, those
     /// operators behave as "segment not found" (sdk-java/sdk-go fall-back semantics).
