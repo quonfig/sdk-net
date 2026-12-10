@@ -2,7 +2,7 @@
 
   <PropertyGroup Label="Versioning">
     <!-- Single source of truth for all packaged projects. Bump in lock-step. -->
-    <Version>2.3.0</Version>
+    <Version>2.3.1</Version>
   </PropertyGroup>
 
   <PropertyGroup Label="Restore">
