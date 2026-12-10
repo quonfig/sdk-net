@@ -1,0 +1,145 @@
+name: Bench
+
+# Weekly run of the canonical SDK benchmark (integration-test-data bench/, qfg-hcu43.8) against
+# sdk-net main: scripts/bench.sh writes one JSON line per scenario x case x telemetry x
+# context_mode. The JSON lines are kept as an artifact for 90 days, written to the job summary as
+# a table, and the two headline cases are posted to Slack.
+#
+# This is a record, not a gate. It runs on a schedule and by hand only: never on pull_request,
+# push or workflow_call, and it is not a required check. Wall-clock numbers on a shared GitHub
+# runner are for trend only; bytes_per_op is exact. The per-PR guard is
+# tests/Quonfig.Sdk.Tests/Performance/AllocationGuardTests.cs.
+#
+# The bench uses the datadir workspace and a local telemetry sink, so it needs no api-delivery
+# checkout and no QUONFIG_REPO_TOKEN.
+
+on:
+  schedule:
+    # Monday 11:30 UTC, after this repo's weekly full chaos run (chaos.yaml, 09:45).
+    - cron: "30 11 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bench-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  bench:
+    name: Bench
+    runs-on: ubuntu-latest
+    # The runner takes about 7 minutes (one 60 s telemetry flush wait, then 40 lines of
+    # 2 s warmup + 5 x 1 s). 20 minutes leaves room for restore and build.
+    timeout-minutes: 20
+    # The `secrets` context cannot be referenced in step `if:` conditions, so surface the
+    # webhook's presence as a job-level env var, as chaos.yaml does for QUONFIG_REPO_TOKEN.
+    env:
+      HAS_SLACK_WEBHOOK: ${{ secrets.SLACK_CI_WEBHOOK != '' }}
+      BENCH_OUT: ${{ github.workspace }}/bench-results/bench-sdk-net.jsonl
+    steps:
+      - name: Checkout sdk-net
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v4
+        with:
+          path: sdk-net
+
+      - name: Checkout integration-test-data
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v4
+        with:
+          repository: quonfig/integration-test-data
+          path: integration-test-data
+          # One ITD tag per repo: keep this equal to test.yaml, release.yaml, chaos.yaml and
+          # failover-chaos.yaml (scripts/check-itd-refs.sh, run by test.yaml, enforces it).
+          ref: v2026.12.09  # qfg-hcu43.6: adds bench/ and corpus/golden-v1/ (additive)
+
+      - name: Record SDK version
+        id: meta
+        working-directory: sdk-net
+        run: |
+          version="$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props | head -n 1)"
+          short_sha="$(git rev-parse --short HEAD)"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${short_sha}" >> "$GITHUB_OUTPUT"
+          echo "sdk-net ${version} @ ${short_sha}; integration-test-data $(git -C ../integration-test-data describe --tags --always)"
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73  # v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Run benchmark
+        working-directory: sdk-net
+        run: |
+          mkdir -p "$(dirname "$BENCH_OUT")"
+          ./scripts/bench.sh --itd ../integration-test-data --out "$BENCH_OUT"
+
+      - name: Write job summary
+        if: always()
+        env:
+          SDK_VERSION: ${{ steps.meta.outputs.version }}
+          SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
+        run: |
+          {
+            echo "### sdk-net benchmark"
+            echo ""
+            if [ ! -s "$BENCH_OUT" ]; then
+              echo "No results: the benchmark did not write any lines."
+              exit 0
+            fi
+            jq -rs --arg v "$SDK_VERSION" --arg sha "$SHORT_SHA" \
+              '"sdk-net \($v) (`\($sha)`), \(.[0].runtime), \(.[0].cpu), scenarios v\(.[0].scenarios_version). Runner timings are for trend only; bytes/op is exact."' \
+              "$BENCH_OUT"
+            echo ""
+            echo "| scenario | case | telemetry | context | ns/op | bytes/op | allocs/op |"
+            echo "|---|---|---|---|---:|---:|---:|"
+            jq -r '"| \(.scenario) | \(.case) | \(.telemetry) | \(.context_mode) | \(.ns_per_op) | \(.bytes_per_op) | \(.allocs_per_op // "n/a") |"' "$BENCH_OUT"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v4
+        with:
+          name: bench-sdk-net-${{ github.run_id }}
+          path: ${{ env.BENCH_OUT }}
+          if-no-files-found: warn
+          retention-days: 90
+
+      - name: Post result to Slack
+        # Every run (schedule or hand dispatch; this workflow has no other trigger) reports to
+        # #incoming-webhook via the org secret SLACK_CI_WEBHOOK, on success and on failure.
+        if: always()
+        env:
+          SLACK_WEBHOOK: ${{ secrets.SLACK_CI_WEBHOOK }}
+          STATUS: ${{ job.status }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SDK_VERSION: ${{ steps.meta.outputs.version }}
+          SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
+        run: |
+          if [ "$HAS_SLACK_WEBHOOK" != "true" ] || [ -z "$SLACK_WEBHOOK" ]; then
+            echo "::error::SLACK_CI_WEBHOOK is not available to this run"
+            exit 1
+          fi
+          case "$STATUS" in
+            success) icon=":white_check_mark:" ;;
+            cancelled) icon=":heavy_minus_sign:" ;;
+            *) icon=":rotating_light:" ;;
+          esac
+          headline=""
+          if [ -s "$BENCH_OUT" ]; then
+            headline="$(jq -r '
+              select(.telemetry == "default"
+                and (.context_mode == "per_call" or .context_mode == "reused")
+                and ((.scenario == "log-level" and .case == "d")
+                  or (.scenario == "flag-targeted" and .case == "default")))
+              | "- \(.scenario) case \(.case), telemetry default, context \(.context_mode): \(.bytes_per_op) B/op\(if .allocs_per_op == null then "" else ", \(.allocs_per_op) allocs/op" end), \(.ns_per_op) ns/op"
+            ' "$BENCH_OUT")"
+          fi
+          text="${icon} *${GITHUB_REPOSITORY}* bench (${GITHUB_EVENT_NAME}): *${STATUS}* sdk-net ${SDK_VERSION} (${SHORT_SHA}) <${RUN_URL}|view run>"
+          if [ -n "$headline" ]; then
+            text="${text}"$'\n'"${headline}"$'\n'"Runner timings are for trend only; B/op is exact."
+          fi
+          jq -n --arg text "$text" '{text: $text}' |
+            curl -sSf -X POST -H 'Content-type: application/json' --data @- "$SLACK_WEBHOOK"
+          echo
+          echo "Slack webhook accepted the post"
