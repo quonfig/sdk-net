@@ -37,7 +37,8 @@ jobs:
     # webhook's presence as a job-level env var, as chaos.yaml does for QUONFIG_REPO_TOKEN.
     env:
       HAS_SLACK_WEBHOOK: ${{ secrets.SLACK_CI_WEBHOOK != '' }}
-      BENCH_OUT: ${{ github.workspace }}/bench-results/bench-sdk-net.jsonl
+      # Relative to $GITHUB_WORKSPACE (the default working directory of the steps below).
+      BENCH_OUT: bench-results/bench-sdk-net.jsonl
     steps:
       - name: Checkout sdk-net
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v4
@@ -71,8 +72,8 @@ jobs:
       - name: Run benchmark
         working-directory: sdk-net
         run: |
-          mkdir -p "$(dirname "$BENCH_OUT")"
-          ./scripts/bench.sh --itd ../integration-test-data --out "$BENCH_OUT"
+          mkdir -p "$GITHUB_WORKSPACE/$(dirname "$BENCH_OUT")"
+          ./scripts/bench.sh --itd ../integration-test-data --out "$GITHUB_WORKSPACE/$BENCH_OUT"
 
       - name: Write job summary
         if: always()
