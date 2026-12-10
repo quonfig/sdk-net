@@ -20,10 +20,9 @@ using Xunit;
 namespace Quonfig.Sdk.Tests;
 
 /// <summary>
-/// qf1 rule handling and error-text hardening (qfg-8seuf.13 fix round): any non-empty
-/// <c>decryptWith</c> shape fails (R1) before the secret path; invalid keyset names are never
-/// echoed; valid names are truncated; failing paths leak no plaintext or derived secret; the keyset
-/// cache follows env changes; version prefixes; huge inputs.
+/// qf1 error-text hardening (qfg-8seuf.13 fix round): invalid keyset names are never echoed; valid
+/// names are truncated; failing paths leak no plaintext or derived secret; the keyset cache follows
+/// env changes; version prefixes; huge inputs.
 /// </summary>
 public sealed class Qf1HardeningTests : IDisposable
 {
@@ -68,9 +67,8 @@ public sealed class Qf1HardeningTests : IDisposable
         "{ \"id\": \"id-" + key + "\", \"key\": \"" + key + "\", \"type\": \"" + type + "\", \"valueType\": \"string\", " +
         "\"default\": { \"rules\": [ { \"criteria\": [ { \"operator\": \"ALWAYS_TRUE\" } ], \"value\": " + valueJson + " } ] } }";
 
-    private static string Value(string stored, string? decryptWithJson) =>
-        "{ \"type\": \"string\", \"value\": " + JsonSerializer.Serialize(stored) + ", \"confidential\": true" +
-        (decryptWithJson is null ? "" : ", \"decryptWith\": " + decryptWithJson) + " }";
+    private static string Value(string stored) =>
+        "{ \"type\": \"string\", \"value\": " + JsonSerializer.Serialize(stored) + ", \"confidential\": true }";
 
     private async Task<Quonfig> DatadirClientAsync(Func<string, string?> env, CaptureLogger? logger = null)
     {
@@ -93,85 +91,6 @@ public sealed class Qf1HardeningTests : IDisposable
     private static Func<string, string?> EnvOf(Dictionary<string, string> env) =>
         name => env.TryGetValue(name, out var v) ? v : null;
 
-    // ----- D1: every non-empty decryptWith shape fails, before the secret path -----
-
-    public static IEnumerable<object[]> DecryptWithShapes => new[]
-    {
-        new object[] { "1" }, new object[] { "0" }, new object[] { "true" }, new object[] { "false" },
-        new object[] { "{}" }, new object[] { "{\"a\":1}" }, new object[] { "[]" }, new object[] { "[\"k\"]" },
-        new object[] { "\"k\"" },
-    };
-
-    [Theory]
-    [MemberData(nameof(DecryptWithShapes))]
-    public async Task Datadir_ConfigsValue_WithAnyDecryptWithShape_Fails(string shape)
-    {
-        Write("configs", Key, Doc(Key, "config", Value("stored-old-ciphertext", shape)));
-        await using var client = await DatadirClientAsync(EnvOf(PositiveEnv));
-        client.GetString(Key, defaultValue: "d").Should().Be("d");
-        ((Action)(() => client.GetString(Key))).Should().Throw<QuonfigDecryptionException>().WithMessage("*decryptWith*");
-    }
-
-    [Theory]
-    [MemberData(nameof(DecryptWithShapes))]
-    public async Task Datadir_SecretsValue_WithAnyDecryptWithShape_FailsEvenThoughItWouldDecrypt(string shape)
-    {
-        // R1 beats the secret path: the qf1 value is genuine and its key is held.
-        Write("secrets", Key, Doc(Key, "secret", Value(BareCiphertext, shape)));
-        await using var client = await DatadirClientAsync(EnvOf(PositiveEnv));
-        client.GetString(Key, defaultValue: "d").Should().Be("d");
-        ((Action)(() => client.GetString(Key))).Should().Throw<QuonfigDecryptionException>().WithMessage("*decryptWith*");
-    }
-
-    [Theory]
-    [InlineData("null")]
-    [InlineData("\"\"")]
-    public async Task Datadir_SecretsValue_WithNullOrEmptyDecryptWith_Decrypts(string shape)
-    {
-        Write("secrets", Key, Doc(Key, "secret", Value(BareCiphertext, shape)));
-        await using var client = await DatadirClientAsync(EnvOf(PositiveEnv));
-        client.GetString(Key).Should().Be(BarePlaintext);
-    }
-
-    [Theory]
-    [MemberData(nameof(DecryptWithShapes))]
-    public async Task Wire_SecretEntry_WithAnyDecryptWithShape_Fails(string shape)
-    {
-        var envelope = "{\"meta\":{\"version\":\"v1\",\"environment\":\"production\",\"generation\":5},\"configs\":[" +
-            Doc(Key, "secret", Value(BareCiphertext, shape)) + "," + Doc("cfg", "config", Value("old", shape)) + "]}";
-        using var server = WireMockServer.Start();
-        server
-            .Given(Request.Create().WithPath("/api/v2/configs").UsingGet())
-            .RespondWith(Response.Create().WithStatusCode(200)
-                .WithHeader("Content-Type", "application/json")
-                .WithHeader("ETag", "\"v1\"")
-                .WithBody(envelope));
-        await using var client = new Quonfig(new QuonfigOptions
-        {
-            SdkKey = "qf1-wire-key",
-            ApiUrls = new[] { server.Urls[0] },
-            StreamUrls = Array.Empty<string>(),
-            FallbackPollEnabled = false,
-            InitTimeout = TimeSpan.FromSeconds(5),
-            CollectEvaluationSummaries = false,
-            ContextUploadMode = ContextUploadMode.None,
-            OnNoDefault = OnNoDefault.Throw,
-            EnvLookup = EnvOf(PositiveEnv),
-            EnableQuonfigUserContext = false,
-        });
-        await client.InitAsync();
-        ((Action)(() => client.GetString(Key))).Should().Throw<QuonfigDecryptionException>().WithMessage("*decryptWith*");
-        ((Action)(() => client.GetString("cfg"))).Should().Throw<QuonfigDecryptionException>().WithMessage("*decryptWith*");
-    }
-
-    [Theory]
-    [MemberData(nameof(DecryptWithShapes))]
-    public void Parser_RecordsAnyNonEmptyDecryptWith(string shape)
-    {
-        using var doc = JsonDocument.Parse(Value("x", shape));
-        ConfigRowParser.ParseValue(doc.RootElement).DecryptWith.Should().NotBeNullOrEmpty();
-    }
-
     // ----- D2: an invalid keyset name is never echoed -----
 
     public static IEnumerable<object[]> InvalidNames => new[]
@@ -190,7 +109,7 @@ public sealed class Qf1HardeningTests : IDisposable
         error!.Class.Should().Be(Qf1Error.InvalidKeysetName);
         error.Message.Should().NotContain(name);
 
-        Write("secrets", Key, Doc(Key, "secret", Value(ciphertext, null)));
+        Write("secrets", Key, Doc(Key, "secret", Value(ciphertext)));
         var logger = new CaptureLogger();
         var texts = new List<string>();
         await using (var client = await DatadirClientAsync(EnvOf(PositiveEnv), logger))
@@ -369,7 +288,7 @@ public sealed class Qf1HardeningTests : IDisposable
 
     private async Task AssertClientLeaksNone(string ciphertext, Dictionary<string, string> env, List<string> forbidden, string readerMessage)
     {
-        Write("secrets", Key, Doc(Key, "secret", Value(ciphertext, null)));
+        Write("secrets", Key, Doc(Key, "secret", Value(ciphertext)));
         var logger = new CaptureLogger();
         var texts = new List<string> { readerMessage };
         await using (var client = await DatadirClientAsync(EnvOf(env), logger))

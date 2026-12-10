@@ -16,16 +16,10 @@ namespace Quonfig.Sdk.Eval;
 /// <para>Plain (non-PROVIDED, non-WEIGHTED, non-secret) values pass through unchanged. A value of
 /// a <see cref="ConfigType.Secret"/> row is a qf1 string (spec
 /// <c>project/plans/secrets-qf1-spec.md</c>) decrypted on every get with private keys read from the
-/// <c>QUONFIG_KEYSET*</c> env var it names, through <see cref="EnvLookup"/>. The old
-/// <c>decryptWith</c> format is no longer read: such a value fails with
-/// <see cref="QuonfigDecryptionException"/>.</para>
+/// <c>QUONFIG_KEYSET*</c> env var it names, through <see cref="EnvLookup"/>.</para>
 /// </summary>
 public sealed class Resolver
 {
-    /// <summary>Callback signature for resolving an AES-GCM decryption key config to its value.</summary>
-    [Obsolete("decryptWith values are no longer decrypted (qf1 secrets replace them), so a KeyResolver is never called. It will be removed in a future major version.")]
-    public delegate Value? KeyResolver(string configKey, ContextSet contexts);
-
     /// <summary>Callback signature for env-var lookup. Returning null means the var is unset.</summary>
     public delegate string? EnvLookup(string name);
 
@@ -35,17 +29,23 @@ public sealed class Resolver
     /// <summary>
     /// Initializes a new resolver. The default <paramref name="envLookup"/> reads
     /// <see cref="Environment.GetEnvironmentVariable(string)"/>; it serves ENV_VAR provided values
-    /// and the <c>QUONFIG_KEYSET*</c> keysets of qf1 secrets. <paramref name="keyResolver"/> is
-    /// ignored: <c>decryptWith</c> values are no longer decrypted.
+    /// and the <c>QUONFIG_KEYSET*</c> keysets of qf1 secrets.
     /// </summary>
-#pragma warning disable CS0618 // the public signature keeps the obsolete KeyResolver parameter for compatibility
-    public Resolver(EnvLookup? envLookup = null, KeyResolver? keyResolver = null)
-#pragma warning restore CS0618
+    public Resolver(EnvLookup? envLookup = null)
     {
-        _ = keyResolver;
         _envLookup = envLookup ?? (name => Environment.GetEnvironmentVariable(name));
         var lookup = _envLookup;
         _qf1 = new Qf1Reader(name => lookup(name));
+    }
+
+    /// <summary>
+    /// Receives a warning when a qf1 keyset env var holds private keys of a later qf version,
+    /// which are skipped (spec 6.2 step 4). Set by the client to its logger.
+    /// </summary>
+    internal Action<string>? OnKeysetWarning
+    {
+        get => _qf1.OnWarning;
+        set => _qf1.OnWarning = value;
     }
 
     /// <summary>Prefix on the redacted telemetry marker for confidential / encrypted values.</summary>
@@ -53,7 +53,7 @@ public sealed class Resolver
 
     /// <summary>
     /// Returns the redacted telemetry marker for a resolved <see cref="Value"/> that must NOT have its
-    /// plaintext reported — a confidential value or one that was AES-GCM decrypted. The marker is
+    /// plaintext reported — a confidential value or a decrypted qf1 secret. The marker is
     /// <c>*****</c> followed by the first five lowercase hex chars of the MD5 of the value as stored (the ciphertext for a decrypted value; 10
     /// chars total), matching the cross-SDK contract (sdk-java <c>reportableValueFor</c>, sdk-node
     /// <c>makeConfidential</c>, sdk-ruby <c>reportable_wrapped_value</c>). Returns <c>null</c> for a
@@ -70,7 +70,7 @@ public sealed class Resolver
         {
             return val.StoredReportableValue;
         }
-        if (!val.Confidential && string.IsNullOrEmpty(val.DecryptWith))
+        if (!val.Confidential)
         {
             return null;
         }
@@ -120,7 +120,6 @@ public sealed class Resolver
     /// </summary>
     /// <exception cref="QuonfigEnvVarNotSetException">ENV_VAR provided value with no matching env var (and no fallback).</exception>
     /// <exception cref="QuonfigCoercionException">Env-var string can't be coerced to <paramref name="configValueType"/>.</exception>
-    /// <exception cref="QuonfigDecryptionException">The value still carries <c>decryptWith</c>, which is no longer read.</exception>
     public Value Resolve(Value candidate, string configKey, ValueType configValueType, ContextSet contexts) =>
         Resolve(candidate, configKey, configValueType, contexts, out _);
 
@@ -178,14 +177,6 @@ public sealed class Resolver
         weightedValueIndex = -1;
         missingHashPropertyName = null;
 
-        // Spec 13.3 R1: this SDK has no decryptWith code. A value that still carries it fails
-        // instead of being returned as if its ciphertext were the value.
-        if (!string.IsNullOrEmpty(candidate.DecryptWith))
-        {
-            throw new QuonfigDecryptionException(
-                $"config \"{configKey}\": value carries decryptWith, an old secret format this SDK no longer reads; store it in secrets/ as qf1");
-        }
-
         if (secret)
         {
             return ResolveSecret(candidate, configKey);
@@ -221,8 +212,8 @@ public sealed class Resolver
         object coerced = Coerce(raw, configValueType, configKey, pv.Lookup);
         // Keep the ENV_VAR's ISO text for the untyped EvaluateDetails, as sdk-go does (qfg-177f).
         return configValueType == ValueType.Duration && coerced is TimeSpan ts
-            ? Value.ParsedDuration(ts, raw, candidate.Confidential, candidate.DecryptWith)
-            : new Value(configValueType, coerced, candidate.Confidential, candidate.DecryptWith);
+            ? Value.ParsedDuration(ts, raw, candidate.Confidential)
+            : new Value(configValueType, coerced, candidate.Confidential);
     }
 
     // ----- Weighted -----

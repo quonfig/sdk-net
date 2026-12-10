@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Text.Json;
 using FluentAssertions;
 using Quonfig.Sdk.Eval;
-using Quonfig.Sdk.Exceptions;
 using Quonfig.Sdk.Wire;
 using Xunit;
 
@@ -11,12 +10,9 @@ namespace Quonfig.Sdk.Tests.Eval;
 
 /// <summary>
 /// qfg-9dxb.7: a segment that references itself (directly or via a chain) through IN_SEG /
-/// NOT_IN_SEG, or a decryptWith chain that loops, used to recurse until a
-/// <see cref="StackOverflowException"/> — uncatchable in .NET, so it killed the host process.
-/// Semantics match sdk-go (qfg-9dxb.4): a segment cycle is treated as a MISSING segment
-/// (IN_SEG false, NOT_IN_SEG true); a decryptWith cycle is a decryption failure. Since qf1
-/// (qfg-8seuf.13) decryptWith is no longer followed at all, so the cycle cases fail at the first
-/// value, still with a decryption failure and still without recursing.
+/// NOT_IN_SEG used to recurse until a <see cref="StackOverflowException"/> — uncatchable in .NET,
+/// so it killed the host process. Semantics match sdk-go (qfg-9dxb.4): a segment cycle is treated
+/// as a MISSING segment (IN_SEG false, NOT_IN_SEG true).
 /// </summary>
 public sealed class CycleGuardTests
 {
@@ -65,22 +61,6 @@ public sealed class CycleGuardTests
                 "value": { "type": "string", "value": "matched" }
               },
               { "criteria": [], "value": { "type": "string", "value": "fallthrough" } }
-            ]
-          }
-        }
-        """;
-
-    private static string Encrypted(string key, string decryptWith) => $$"""
-        {
-          "key": "{{key}}",
-          "type": "config",
-          "valueType": "string",
-          "default": {
-            "rules": [
-              {
-                "criteria": [],
-                "value": { "type": "string", "value": "deadbeef--cafe--f00d", "confidential": true, "decryptWith": "{{decryptWith}}" }
-              }
             ]
           }
         }
@@ -149,30 +129,5 @@ public sealed class CycleGuardTests
             flagD);
 
         Eval(store, "flag.d").Should().Be("matched");
-    }
-
-    [Fact]
-    public void DecryptWith_SelfCycle_ThrowsDecryptionException()
-    {
-        // secret -> key.a, and key.a is itself encrypted with key.a.
-        var store = StoreOf(Encrypted("secret", "key.a"), Encrypted("key.a", "key.a"));
-
-        Action act = () => Eval(store, "secret");
-
-        act.Should().Throw<QuonfigDecryptionException>();
-    }
-
-    [Fact]
-    public void DecryptWith_TwoHopCycle_ThrowsDecryptionException()
-    {
-        // secret -> key.a -> key.b -> key.a.
-        var store = StoreOf(
-            Encrypted("secret", "key.a"),
-            Encrypted("key.a", "key.b"),
-            Encrypted("key.b", "key.a"));
-
-        Action act = () => Eval(store, "secret");
-
-        act.Should().Throw<QuonfigDecryptionException>();
     }
 }

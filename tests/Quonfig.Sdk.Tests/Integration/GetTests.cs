@@ -230,19 +230,6 @@ public sealed class GetTests
         Assert.Equal("written with the first public key", actual);
     }
 
-    [Fact(DisplayName = "a qf1 secret shadows a document with the same key in configs")]
-    public async Task AQf1SecretShadowsADocumentWithTheSameKeyInConfigs()
-    {
-        using var env = TestSetup.Env("QUONFIG_KEYSET", Qf1TestKeyset("QUONFIG_KEYSET/1"), "QUONFIG_KEYSETX", Qf1TestKeyset("QUONFIG_KEYSET_TEST/1"), "QUONFIG_KEYSET_TEST", Qf1TestKeyset("QUONFIG_KEYSET_TEST/1"), "QUONFIG_KEYSET_TEST_PROD", Qf1TestKeyset("QUONFIG_KEYSET_TEST_PROD/new", "QUONFIG_KEYSET_TEST_PROD/old"));
-        await using var client = TestSetup.NewClient(new QuonfigOptions
-        {
-            Datadir = TestSetup.DATADIR,
-            Environment = TestSetup.ENV_ID,
-        });
-        var actual = client.GetString("qf1.secret.shadowed");
-        Assert.Equal("hello", actual);
-    }
-
     [Fact(DisplayName = "qf1 secret on a keyset the environment does not hold returns the default")]
     public async Task Qf1SecretOnAKeysetTheEnvironmentDoesNotHoldReturnsTheDefault()
     {
@@ -346,31 +333,6 @@ public sealed class GetTests
         });
         var actual = client.GetString("qf1.secret.low.order.ephemeral", defaultValue: "DEFAULT");
         Assert.Equal("DEFAULT", actual);
-    }
-
-    [Fact(DisplayName = "a value that still carries decryptWith returns the default")]
-    public async Task AValueThatStillCarriesDecryptwithReturnsTheDefault()
-    {
-        await using var client = TestSetup.NewClient(new QuonfigOptions
-        {
-            Datadir = TestSetup.DATADIR,
-            Environment = TestSetup.ENV_ID,
-        });
-        var actual = client.GetString("qf1.legacy.decrypt.with", defaultValue: "DEFAULT");
-        Assert.Equal("DEFAULT", actual);
-    }
-
-    [Fact(DisplayName = "a value that still carries decryptWith with no default returns nil")]
-    public async Task AValueThatStillCarriesDecryptwithWithNoDefaultReturnsNil()
-    {
-        await using var client = TestSetup.NewClient(new QuonfigOptions
-        {
-            Datadir = TestSetup.DATADIR,
-            Environment = TestSetup.ENV_ID,
-            OnNoDefault = OnNoDefault.Ignore,
-        });
-        var actual = client.GetString("qf1.legacy.decrypt.with");
-        Assert.Null(actual);
     }
 
     [Fact(DisplayName = "duration 200 ms")]

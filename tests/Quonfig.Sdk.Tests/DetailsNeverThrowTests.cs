@@ -27,7 +27,6 @@ public sealed class DetailsNeverThrowTests : IDisposable
     private const string BadIntEnvKey = "env.bad-int";
     private const string BadDurationEnvKey = "env.bad-duration";
     private const string BadSecretKey = "secret.bad";
-    private const string KeyConfigKey = "secret.key";
     private const string BigLongKey = "stored.big-long";
     private const string NotThereKey = "no.such.key";
 
@@ -45,9 +44,11 @@ public sealed class DetailsNeverThrowTests : IDisposable
         Write(dir, MissingEnvJsonKey, Provided(MissingEnvJsonKey, "json", "QFG_TEST_UNSET_VAR"));
         Write(dir, BadIntEnvKey, Provided(BadIntEnvKey, "int", "QFG_TEST_BAD_INT"));
         Write(dir, BadDurationEnvKey, Provided(BadDurationEnvKey, "duration", "QFG_TEST_BAD_DURATION"));
-        Write(dir, KeyConfigKey, Config(KeyConfigKey, "string", "{ \"type\": \"string\", \"value\": \"" + new string('a', 64) + "\" }"));
-        Write(dir, BadSecretKey, Config(BadSecretKey, "string",
-            "{ \"type\": \"string\", \"value\": \"00--00--00\", \"confidential\": true, \"decryptWith\": \"" + KeyConfigKey + "\" }"));
+        // A secret that is not a qf1 value: reading it fails with QuonfigDecryptionException.
+        var secrets = Path.Combine(_root, "secrets");
+        Directory.CreateDirectory(secrets);
+        Write(secrets, BadSecretKey, Config(BadSecretKey, "string",
+            "{ \"type\": \"string\", \"value\": \"00--00--00\", \"confidential\": true }"));
         Write(dir, BigLongKey, Config(BigLongKey, "int", "{ \"type\": \"int\", \"value\": 3000000000 }"));
     }
 

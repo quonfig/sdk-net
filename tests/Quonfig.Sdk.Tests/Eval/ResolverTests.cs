@@ -10,7 +10,7 @@ using ValueType = Quonfig.Sdk.Eval.ValueType;
 namespace Quonfig.Sdk.Tests.Eval;
 
 /// <summary>
-/// Resolver contract — ENV_VAR provisioning, weighted-value bucketing, refusal of decryptWith values, and
+/// Resolver contract — ENV_VAR provisioning, weighted-value bucketing, and
 /// env-var-string → typed coercion. Mirrors sdk-java's <c>ResolverTest</c> case-for-case so the
 /// .NET SDK passes the same integration-test-data YAML cases. Where Java has a separate
 /// <c>configRow</c> argument carrying the value-type, the .NET surface threads the configKey and
@@ -18,24 +18,17 @@ namespace Quonfig.Sdk.Tests.Eval;
 /// </summary>
 public sealed class ResolverTests
 {
-    // Old-format (decryptWith) fixture, same as AesGcmCompatTests: no longer decrypted.
-    private const string FixtureKeyHex =
-        "c87ba22d8662282abe8a0e4651327b579cb64a454ab0f4c170b45b15f049a221";
-    private const string FixtureCiphertext =
-        "875247386844c18c58a97c--b307b97a8288ac9da3ce0cf2--7ab0c32e044869e355586ed653a435de";
-    private const string FixturePlaintext = "hello.world";
-
     private static Value Provided(string lookup) =>
-        new Value(ValueType.Provided, new ProvidedValue("ENV_VAR", lookup), false, null);
+        new Value(ValueType.Provided, new ProvidedValue("ENV_VAR", lookup), false);
 
     private static Value WeightedInt(string hashByPropertyName, params (int weight, long value)[] entries)
     {
         var list = new List<WeightedVariant>();
         foreach (var (w, v) in entries)
         {
-            list.Add(new WeightedVariant(w, new Value(ValueType.Int, v, false, null)));
+            list.Add(new WeightedVariant(w, new Value(ValueType.Int, v, false)));
         }
-        return new Value(ValueType.WeightedValues, new WeightedValuesPayload(hashByPropertyName, list), false, null);
+        return new Value(ValueType.WeightedValues, new WeightedValuesPayload(hashByPropertyName, list), false);
     }
 
     private static ContextSet UserCtx(string key, string val)
@@ -54,7 +47,7 @@ public sealed class ResolverTests
     public void Resolve_PlainStringValue_ReturnsUnchanged()
     {
         var r = new Resolver();
-        var input = new Value(ValueType.String, "hello", false, null);
+        var input = new Value(ValueType.String, "hello", false);
         var output = r.Resolve(input, "any.key", ValueType.String, new ContextSet());
         output.Should().BeSameAs(input);
     }
@@ -238,56 +231,10 @@ public sealed class ResolverTests
         var wv = new Value(
             ValueType.WeightedValues,
             new WeightedValuesPayload(null,
-                new List<WeightedVariant> { new WeightedVariant(1, Provided("SEC")) }),
-            false, null);
+                new List<WeightedVariant> { new WeightedVariant(1, Provided("SEC")) }), false);
 
         var output = r.Resolve(wv, "any.key", ValueType.Int, new ContextSet());
         output.Type.Should().Be(ValueType.Int);
         output.Payload.Should().Be(777L);
-    }
-
-    // ----- decryptWith is no longer read (qf1 spec 13.3 R1) -----
-
-    [Fact]
-    public void Resolve_DecryptWith_FailsEvenWhenTheKeyIsResolvable()
-    {
-        // The old format's key would decrypt this ciphertext; the SDK must still refuse it, never
-        // return it as plaintext, and never call the (obsolete) key resolver.
-        bool keyResolverCalled = false;
-        var r = new Resolver(
-            keyResolver: (name, _) =>
-            {
-                keyResolverCalled = true;
-                return new Value(ValueType.String, FixtureKeyHex, false, null);
-            });
-
-        var ciphertextVal = new Value(ValueType.String, FixtureCiphertext, true, "secrets.key");
-        var act = () => r.Resolve(ciphertextVal, "a.secret.config", ValueType.String, new ContextSet());
-
-        act.Should().Throw<QuonfigDecryptionException>().WithMessage("*decryptWith*")
-            .Which.Message.Should().NotContain(FixturePlaintext).And.NotContain(FixtureCiphertext);
-        keyResolverCalled.Should().BeFalse();
-    }
-
-    [Fact]
-    public void Resolve_DecryptWith_FailsWithoutConfidentialToo()
-    {
-        var r = new Resolver();
-        var val = new Value(ValueType.String, FixtureCiphertext, false, "secrets.key");
-        var act = () => r.Resolve(val, "a.secret.config", ValueType.String, new ContextSet());
-        act.Should().Throw<QuonfigDecryptionException>().WithMessage("*decryptWith*");
-    }
-
-    [Fact]
-    public void Resolve_DecryptWith_InsideAWeightedVariant_Fails()
-    {
-        var r = new Resolver();
-        var wv = new Value(
-            ValueType.WeightedValues,
-            new WeightedValuesPayload(null,
-                new List<WeightedVariant> { new WeightedVariant(1, new Value(ValueType.String, FixtureCiphertext, true, "secrets.key")) }),
-            false, null);
-        var act = () => r.Resolve(wv, "a.secret.config", ValueType.String, new ContextSet());
-        act.Should().Throw<QuonfigDecryptionException>().WithMessage("*decryptWith*");
     }
 }

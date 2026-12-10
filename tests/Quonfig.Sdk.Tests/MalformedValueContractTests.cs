@@ -29,7 +29,6 @@ public sealed class MalformedValueContractTests : IDisposable
     private const string MissingEnvKey = "env.missing";
     private const string BadIntEnvKey = "env.bad-int";
     private const string BadSecretKey = "secret.bad";
-    private const string KeyConfigKey = "secret.key";
     private const string GoodEnvKey = "env.good";
 
     private readonly string _root;
@@ -44,11 +43,11 @@ public sealed class MalformedValueContractTests : IDisposable
         File.WriteAllText(Path.Combine(dir, MissingEnvKey + ".json"), Provided(MissingEnvKey, "string", "QFG_TEST_UNSET_VAR"));
         File.WriteAllText(Path.Combine(dir, BadIntEnvKey + ".json"), Provided(BadIntEnvKey, "int", "QFG_TEST_BAD_INT"));
         File.WriteAllText(Path.Combine(dir, GoodEnvKey + ".json"), Provided(GoodEnvKey, "int", "QFG_TEST_GOOD_INT"));
-        File.WriteAllText(Path.Combine(dir, KeyConfigKey + ".json"),
-            Config(KeyConfigKey, "string", "{ \"type\": \"string\", \"value\": \"" + new string('a', 64) + "\" }"));
-        File.WriteAllText(Path.Combine(dir, BadSecretKey + ".json"),
-            Config(BadSecretKey, "string",
-                "{ \"type\": \"string\", \"value\": \"00--00--00\", \"confidential\": true, \"decryptWith\": \"" + KeyConfigKey + "\" }"));
+        // A secret that is not a qf1 value: reading it fails with QuonfigDecryptionException.
+        var secrets = Path.Combine(_root, "secrets");
+        Directory.CreateDirectory(secrets);
+        File.WriteAllText(Path.Combine(secrets, BadSecretKey + ".json"),
+            Config(BadSecretKey, "string", "{ \"type\": \"string\", \"value\": \"00--00--00\", \"confidential\": true }"));
     }
 
     public void Dispose()

@@ -2,6 +2,54 @@
 
 ## Unreleased
 
+Major release (3.0.0, qfg-8seuf.29): the old `decryptWith` secret format is gone from the SDK, and
+readiness and telemetry flush move onto `IQuonfig`. qf1 (`qf1:<KEYSET>:<fp>:<payload>`) is the
+only secret format. CI pins integration-test-data at `v2026.12.10`.
+
+### BREAKING
+
+- **`decryptWith` removed** (qfg-8seuf.29.12). `Value.DecryptWith` and the
+  `Value(ValueType, object?, bool, string?)` constructor are gone; use
+  `Value(ValueType, object?, bool confidential)`. The obsolete `Resolver.KeyResolver` delegate and
+  the `keyResolver` parameter of the `Resolver` constructor are gone. The obsolete
+  `Quonfig.Sdk.Crypto.AesGcmCompat` class (the old-format `Decrypt` helper) is deleted. A stored
+  value that still carries a `decryptWith` member is no longer refused with
+  `QuonfigDecryptionException`: the member is an unknown field and is ignored, like any other.
+- **`IQuonfig` gains `IsReady`, `WaitForReadyAsync(CancellationToken)` and
+  `FlushAsync(CancellationToken)`** (qfg-8seuf.29.19). Code holding the client as `IQuonfig` (DI)
+  no longer needs a cast to `Quonfig`. A hand-written class implementing `IQuonfig` (a test
+  double, a decorator) must add the three members.
+- **Pre-ready `Get*Details` report `ErrorCode.ProviderNotReady`** (qfg-8seuf.29.19). Before the
+  first config loads (init pending, or failed under `OnInitFailure.Continue`), every
+  `Get*Details` and `EvaluateDetails` call returns `Reason.Error` with the new
+  `ErrorCode.ProviderNotReady` and your default; 2.x reported `FlagNotFound`. `ProviderNotReady`
+  is appended after `ParseError`, so existing members keep their numeric values. Plain getters are
+  unchanged: your default, or `OnNoDefault` exactly as for a missing key. After the client is
+  ready, a missing key is still `FlagNotFound`.
+
+### Added
+
+- **`IQuonfig.FlushAsync`** sends the live telemetry window now: it waits for an in-flight POST,
+  then runs one tick, so a failed send is kept and resent like any other. It never throws on a
+  telemetry failure and is a no-op when telemetry is off or the client is closed.
+- **Keyset env vars may hold keys of a later secret format** (qfg-0wbpl.8, qf1 spec 6.2 step 4).
+  An entry matching `qfN-priv-...` with N above 1 (`qf2-priv-`, `qf10-priv-`) is skipped with one
+  `Warning` naming the keyset, the entry's 1-based position and its version, never its body. The
+  `qf1-priv-` entries keep working; a keyset with only later-format entries makes a qf1 value fail
+  `key_not_held`. Anything else that is not a qf1 private key (`qf0-`, upper case, a public entry,
+  a bad character) is still `keyset_invalid`. This is the first Quonfig.Sdk release safe to hold a
+  qf2 key.
+
+### Upgrade to 3.0
+
+1. If you construct `Value` with four arguments, drop the last one. If you pass `keyResolver:` to
+   `new Resolver(...)`, drop it. If you call `AesGcmCompat.Decrypt`, move the secret to qf1
+   (`qfg secret`); there is no replacement helper.
+2. If you implement `IQuonfig` yourself, add `IsReady`, `WaitForReadyAsync` and `FlushAsync`
+   (delegate to the wrapped client, or return `true` / `Task.CompletedTask` in a fake).
+3. If you branch on `ErrorCode.FlagNotFound` from `Get*Details` to detect a client that has not
+   loaded yet, branch on `ErrorCode.ProviderNotReady` instead.
+
 ## 2.3.1 - 2026-12-10
 
 Faster reads with the same results (qfg-hcu43.6), plus tests, a benchmark runner and CI. No public

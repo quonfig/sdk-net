@@ -5,7 +5,6 @@ using System.Reflection;
 using System.Text.Json;
 using FluentAssertions;
 using Quonfig.Sdk.Crypto;
-using Quonfig.Sdk.Exceptions;
 using Xunit;
 
 namespace Quonfig.Sdk.Tests.Crypto;
@@ -14,7 +13,7 @@ namespace Quonfig.Sdk.Tests.Crypto;
 /// qf1 reader internals (qfg-8seuf.13 fix round): the keyset cache hits, holds no raw env value,
 /// drops unset/empty names and is capped; a runtime that refuses X25519 fails the value with a
 /// message naming the restriction and is not cached; AES-GCM tells a tag failure from any other
-/// failure; AesGcmCompat keeps main's behaviour.
+/// failure.
 /// </summary>
 public sealed class Qf1ReaderInternalsTests
 {
@@ -124,26 +123,6 @@ public sealed class Qf1ReaderInternalsTests
         p1.Should().BeEmpty();
         Aes256Gcm.Open(new byte[15], nonce, Array.Empty<byte>(), new byte[4], new byte[16], out var p2).Should().Be(Aes256Gcm.Result.Failed);
         p2.Should().BeEmpty();
-    }
-
-    [Fact]
-    public void AesGcmCompat_InvalidKeyLength_BehavesAsOnMain()
-    {
-        // main: the provider's exception is wrapped as "AES-GCM decryption failed: <message>" with
-        // the provider exception as the inner exception, on both targets.
-        var act = () => AesGcmCompat.Decrypt(new string('a', 30), "00--00--00000000000000000000000000000000");
-        var ex = act.Should().Throw<QuonfigDecryptionException>().Which;
-        ex.Message.Should().StartWith("AES-GCM decryption failed: ");
-        ex.InnerException.Should().NotBeNull();
-    }
-
-    [Fact]
-    public void AesGcmCompat_BadTag_BehavesAsOnMain()
-    {
-        var act = () => AesGcmCompat.Decrypt(new string('a', 64), "00--00--00000000000000000000000000000000");
-        var ex = act.Should().Throw<QuonfigDecryptionException>().Which;
-        ex.Message.Should().StartWith("AES-GCM decryption failed: ");
-        ex.InnerException.Should().NotBeNull();
     }
 
     [Fact]

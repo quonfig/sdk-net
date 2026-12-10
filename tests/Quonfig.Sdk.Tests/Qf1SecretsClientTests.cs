@@ -92,6 +92,40 @@ public sealed class Qf1SecretsClientTests : IDisposable
         name => env.TryGetValue(name, out var v) ? v : null;
 
     [Fact]
+    public async Task FutureVersionKeysetEntry_IsSkippedWithOneWarning_AndTheQf1KeyDecrypts()
+    {
+        // qfg-0wbpl.8, spec 6.2 step 4: a well-formed qf2-priv- entry next to the qf1 key is
+        // skipped with one warning naming the keyset, the 1-based position and the version only.
+        var v = Qf1Vectors.Case("decryptOnly", "env-future-entry-after-qf1-key");
+        var env = Qf1Vectors.Env(v.GetProperty("env"));
+        string futureBody = env["QUONFIG_KEYSET_TEST"].Split(',')[1].Substring("qf2-priv-".Length);
+        Write("secrets", SecretKey, Doc(SecretKey, "secret", StringValue(v.GetProperty("ciphertext").GetString()!, confidential: true)));
+        var logger = new CaptureLogger();
+        await using var client = await NewClientAsync(EnvOf(env), logger);
+
+        client.GetString(SecretKey).Should().Be(v.GetProperty("plaintext").GetString());
+        client.GetString(SecretKey).Should().Be(v.GetProperty("plaintext").GetString());
+
+        // CA2249: Contains(string, StringComparison) is not available on net48.
+#pragma warning disable CA2249
+        var warnings = logger.Lines.Where(l => l.Level == Microsoft.Extensions.Logging.LogLevel.Warning && l.Message.IndexOf("QUONFIG_KEYSET_TEST", StringComparison.Ordinal) >= 0).ToList();
+#pragma warning restore CA2249
+        warnings.Should().HaveCount(1);
+        warnings[0].Message.Should().Contain("entry 2 (qf2)").And.NotContain(futureBody).And.NotContain("qf2-priv-");
+    }
+
+    [Fact]
+    public async Task OnlyFutureVersionKeysetEntries_FailTheGetWithKeyNotHeld()
+    {
+        var v = Qf1Vectors.Case("negative", "keyset-only-future-entries");
+        Write("secrets", SecretKey, Doc(SecretKey, "secret", StringValue(v.GetProperty("ciphertext").GetString()!, confidential: true)));
+        await using var client = await NewClientAsync(EnvOf(Qf1Vectors.Env(v.GetProperty("env"))));
+
+        var ex = ((Action)(() => client.GetString(SecretKey))).Should().Throw<QuonfigDecryptionException>().Which;
+        ex.Message.Should().StartWith("config \"" + SecretKey + "\": qf1 key_not_held: ").And.Contain("fingerprints []");
+    }
+
+    [Fact]
     public async Task NoKeysetEnv_ClientBoots_ServesPlainKeys_AndOnlyTheSecretGetFails()
     {
         Write("secrets", SecretKey, Doc(SecretKey, "secret", StringValue(BareCiphertext, confidential: true)));
@@ -113,10 +147,9 @@ public sealed class Qf1SecretsClientTests : IDisposable
     [Fact]
     public async Task Datadir_SecretsLoadedLast_ShadowConfigsTwin_AndTheDirectoryDecidesTheType()
     {
-        // configs/ copy is the old format; secrets/ copy wins. The secrets/ file even claims
-        // type "config": the directory, not the field, makes it a secret.
-        Write("configs", SecretKey, Doc(SecretKey, "config",
-            "{ \"type\": \"string\", \"value\": \"00--00--00\", \"confidential\": true, \"decryptWith\": \"k\" }"));
+        // secrets/ copy wins over a configs/ twin. The secrets/ file even claims type "config":
+        // the directory, not the field, makes it a secret.
+        Write("configs", SecretKey, Doc(SecretKey, "config", StringValue("configs-copy", confidential: true)));
         Write("secrets", SecretKey, Doc(SecretKey, "config", StringValue(BareCiphertext, confidential: true)));
         await using var client = await NewClientAsync(EnvOf(PositiveEnv));
 
@@ -124,17 +157,6 @@ public sealed class Qf1SecretsClientTests : IDisposable
         var details = client.GetStringDetails(SecretKey);
         details.Value.Should().Be(BarePlaintext);
         details.Reason.Should().Be(Reason.Static);
-    }
-
-    [Fact]
-    public async Task Datadir_AConfigsValueWithDecryptWith_FailsInsteadOfReturningCiphertext()
-    {
-        Write("configs", "legacy.secret", Doc("legacy.secret", "config",
-            "{ \"type\": \"string\", \"value\": \"00--00--00\", \"confidential\": true, \"decryptWith\": \"k\" }"));
-        await using var client = await NewClientAsync(EnvOf(PositiveEnv));
-        client.GetString("legacy.secret", defaultValue: "d").Should().Be("d");
-        ((Action)(() => client.GetString("legacy.secret"))).Should().Throw<QuonfigDecryptionException>()
-            .WithMessage("*decryptWith*");
     }
 
     [Fact]

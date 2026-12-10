@@ -239,11 +239,16 @@ public sealed class Qf1VectorTests
     {
         var v = Qf1Vectors.Case("keyEntryCases", name);
         var keyset = v.GetProperty("keyset").GetString()!;
-        var keys = Qf1.ParseKeyset(keyset, v.GetProperty("input").GetString(), out var error);
+        var keys = Qf1.ParseKeyset(keyset, v.GetProperty("input").GetString(), out var error, out var skipped);
         if (v.TryGetProperty("expectedFingerprints", out var fps))
         {
             error.Should().BeNull();
             keys!.Keys.Should().BeEquivalentTo(fps.EnumerateArray().Select(f => f.GetString()));
+            // Spec 6.2 step 4: future-version entries are skipped, by 1-based position and version.
+            var expectedSkipped = v.TryGetProperty("expectedSkipped", out var es)
+                ? es.EnumerateArray().Select(e => (e.GetProperty("position").GetInt32(), e.GetProperty("version").GetString()!)).ToList()
+                : new List<(int, string)>();
+            skipped.Select(e => (e.Position, e.Version)).Should().Equal(expectedSkipped);
         }
         else
         {

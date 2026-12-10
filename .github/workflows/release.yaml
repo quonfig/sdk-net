@@ -44,7 +44,7 @@ jobs:
         with:
           repository: quonfig/integration-test-data
           path: integration-test-data
-          ref: v2026.12.09  # qfg-hcu43.6: adds bench/ and corpus/golden-v1/ (additive)
+          ref: v2026.12.10  # qfg-8seuf.29: drops decryptWith cases, adds qf1 future-entry vectors and pre-ready getter cases
 
       - name: Setup .NET 8
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73  # v4

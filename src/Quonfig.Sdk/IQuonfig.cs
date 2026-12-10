@@ -21,6 +21,30 @@ public interface IQuonfig : IAsyncDisposable
     Task InitAsync(CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// True once the client holds a config from Quonfig (the first network install, or the datadir /
+    /// datafile load). Stays false while a client that hit <see cref="OnInitFailure.Continue"/>
+    /// serves code defaults, and flips to true when the background retry heals. Wire a readiness
+    /// probe to this.
+    /// </summary>
+    bool IsReady { get; }
+
+    /// <summary>
+    /// Completes when <see cref="IsReady"/> becomes true, whatever <see cref="OnInitFailure"/> is set
+    /// to; it never throws an init error. Pass a <paramref name="cancellationToken"/> to bound the
+    /// wait: a cancelled token throws <see cref="OperationCanceledException"/>.
+    /// </summary>
+    Task WaitForReadyAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Sends the live telemetry window (evaluation summaries, context shapes, example contexts) now,
+    /// instead of at the next flush interval. One bounded send: it waits for an in-flight telemetry
+    /// POST first, and a failed send is retained and retried later as usual. Never throws on a
+    /// telemetry failure, and is a no-op when telemetry is off or the client is closed. A cancelled
+    /// <paramref name="cancellationToken"/> throws <see cref="OperationCanceledException"/>.
+    /// </summary>
+    Task FlushAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Stops all background workers (SSE, fallback poller, telemetry, datadir watcher) and waits
     /// for them to wind down. Idempotent. Equivalent to <see cref="IAsyncDisposable.DisposeAsync"/>.
     /// </summary>

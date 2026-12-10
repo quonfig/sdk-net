@@ -187,6 +187,233 @@ public sealed class GetOrRaiseTests
         Assert.Throws<QuonfigKeyNotFoundException>(() => client.GetString("any-key"));
     }
 
+    [Fact(DisplayName = "pre-ready STRING details report PROVIDER_NOT_READY")]
+    public async Task PreReadyStringDetailsReportProviderNotReady()
+    {
+        await using var client = TestSetup.NewClient(new QuonfigOptions
+        {
+            SdkKey = "itd-init-failure",
+            ApiUrls = new[] { "http://127.0.0.1:1", "http://127.0.0.1:2" },
+            StreamUrls = Array.Empty<string>(),
+            FallbackPollEnabled = false,
+            InitTimeout = TimeSpan.FromMilliseconds(500),
+            OnInitFailure = OnInitFailure.Continue,
+        });
+        await client.InitAsync();
+        var details = client.GetStringDetails("any-key");
+        Assert.Equal(global::Quonfig.Sdk.Reason.Error, details.Reason);
+        Assert.Equal("ProviderNotReady", details.ErrorCode?.ToString());
+        Assert.Null(details.Value);
+    }
+
+    [Fact(DisplayName = "pre-ready INT details report PROVIDER_NOT_READY")]
+    public async Task PreReadyIntDetailsReportProviderNotReady()
+    {
+        await using var client = TestSetup.NewClient(new QuonfigOptions
+        {
+            SdkKey = "itd-init-failure",
+            ApiUrls = new[] { "http://127.0.0.1:1", "http://127.0.0.1:2" },
+            StreamUrls = Array.Empty<string>(),
+            FallbackPollEnabled = false,
+            InitTimeout = TimeSpan.FromMilliseconds(500),
+            OnInitFailure = OnInitFailure.Continue,
+        });
+        await client.InitAsync();
+        var details = client.GetIntDetails("any-key");
+        Assert.Equal(global::Quonfig.Sdk.Reason.Error, details.Reason);
+        Assert.Equal("ProviderNotReady", details.ErrorCode?.ToString());
+        Assert.Null(details.Value);
+    }
+
+    [Fact(DisplayName = "pre-ready DOUBLE details report PROVIDER_NOT_READY")]
+    public async Task PreReadyDoubleDetailsReportProviderNotReady()
+    {
+        await using var client = TestSetup.NewClient(new QuonfigOptions
+        {
+            SdkKey = "itd-init-failure",
+            ApiUrls = new[] { "http://127.0.0.1:1", "http://127.0.0.1:2" },
+            StreamUrls = Array.Empty<string>(),
+            FallbackPollEnabled = false,
+            InitTimeout = TimeSpan.FromMilliseconds(500),
+            OnInitFailure = OnInitFailure.Continue,
+        });
+        await client.InitAsync();
+        var details = client.GetDoubleDetails("any-key");
+        Assert.Equal(global::Quonfig.Sdk.Reason.Error, details.Reason);
+        Assert.Equal("ProviderNotReady", details.ErrorCode?.ToString());
+        Assert.Null(details.Value);
+    }
+
+    [Fact(DisplayName = "pre-ready BOOLEAN details report PROVIDER_NOT_READY")]
+    public async Task PreReadyBooleanDetailsReportProviderNotReady()
+    {
+        await using var client = TestSetup.NewClient(new QuonfigOptions
+        {
+            SdkKey = "itd-init-failure",
+            ApiUrls = new[] { "http://127.0.0.1:1", "http://127.0.0.1:2" },
+            StreamUrls = Array.Empty<string>(),
+            FallbackPollEnabled = false,
+            InitTimeout = TimeSpan.FromMilliseconds(500),
+            OnInitFailure = OnInitFailure.Continue,
+        });
+        await client.InitAsync();
+        var details = client.GetBoolDetails("any-key");
+        Assert.Equal(global::Quonfig.Sdk.Reason.Error, details.Reason);
+        Assert.Equal("ProviderNotReady", details.ErrorCode?.ToString());
+        Assert.Null(details.Value);
+    }
+
+    [Fact(DisplayName = "pre-ready STRING_LIST details report PROVIDER_NOT_READY")]
+    public async Task PreReadyStringListDetailsReportProviderNotReady()
+    {
+        await using var client = TestSetup.NewClient(new QuonfigOptions
+        {
+            SdkKey = "itd-init-failure",
+            ApiUrls = new[] { "http://127.0.0.1:1", "http://127.0.0.1:2" },
+            StreamUrls = Array.Empty<string>(),
+            FallbackPollEnabled = false,
+            InitTimeout = TimeSpan.FromMilliseconds(500),
+            OnInitFailure = OnInitFailure.Continue,
+        });
+        await client.InitAsync();
+        var details = client.GetStringListDetails("any-key");
+        Assert.Equal(global::Quonfig.Sdk.Reason.Error, details.Reason);
+        Assert.Equal("ProviderNotReady", details.ErrorCode?.ToString());
+        Assert.Null(details.Value);
+    }
+
+    [Fact(DisplayName = "pre-ready JSON details report PROVIDER_NOT_READY")]
+    public async Task PreReadyJsonDetailsReportProviderNotReady()
+    {
+        await using var client = TestSetup.NewClient(new QuonfigOptions
+        {
+            SdkKey = "itd-init-failure",
+            ApiUrls = new[] { "http://127.0.0.1:1", "http://127.0.0.1:2" },
+            StreamUrls = Array.Empty<string>(),
+            FallbackPollEnabled = false,
+            InitTimeout = TimeSpan.FromMilliseconds(500),
+            OnInitFailure = OnInitFailure.Continue,
+        });
+        await client.InitAsync();
+        var details = client.GetJsonDetails("any-key");
+        Assert.Equal(global::Quonfig.Sdk.Reason.Error, details.Reason);
+        Assert.Equal("ProviderNotReady", details.ErrorCode?.ToString());
+        Assert.Null(details.Value);
+    }
+
+    [Fact(DisplayName = "pre-ready enabled returns false")]
+    public async Task PreReadyEnabledReturnsFalse()
+    {
+        await using var client = TestSetup.NewClient(new QuonfigOptions
+        {
+            SdkKey = "itd-init-failure",
+            ApiUrls = new[] { "http://127.0.0.1:1", "http://127.0.0.1:2" },
+            StreamUrls = Array.Empty<string>(),
+            FallbackPollEnabled = false,
+            InitTimeout = TimeSpan.FromMilliseconds(500),
+            OnInitFailure = OnInitFailure.Continue,
+        });
+        await client.InitAsync();
+        var actual = client.IsFeatureEnabled("any-flag");
+        Assert.False(actual);
+    }
+
+    [Fact(DisplayName = "pre-ready INT get_or_raise raises missing_default")]
+    public async Task PreReadyIntGetOrRaiseRaisesMissingDefault()
+    {
+        await using var client = TestSetup.NewClient(new QuonfigOptions
+        {
+            SdkKey = "itd-init-failure",
+            ApiUrls = new[] { "http://127.0.0.1:1", "http://127.0.0.1:2" },
+            StreamUrls = Array.Empty<string>(),
+            FallbackPollEnabled = false,
+            InitTimeout = TimeSpan.FromMilliseconds(500),
+            OnInitFailure = OnInitFailure.Continue,
+        });
+        await client.InitAsync();
+        Assert.Throws<QuonfigKeyNotFoundException>(() => client.GetLong("any-key"));
+    }
+
+    [Fact(DisplayName = "pre-ready DOUBLE get_or_raise raises missing_default")]
+    public async Task PreReadyDoubleGetOrRaiseRaisesMissingDefault()
+    {
+        await using var client = TestSetup.NewClient(new QuonfigOptions
+        {
+            SdkKey = "itd-init-failure",
+            ApiUrls = new[] { "http://127.0.0.1:1", "http://127.0.0.1:2" },
+            StreamUrls = Array.Empty<string>(),
+            FallbackPollEnabled = false,
+            InitTimeout = TimeSpan.FromMilliseconds(500),
+            OnInitFailure = OnInitFailure.Continue,
+        });
+        await client.InitAsync();
+        Assert.Throws<QuonfigKeyNotFoundException>(() => client.GetDouble("any-key"));
+    }
+
+    [Fact(DisplayName = "pre-ready BOOLEAN get_or_raise raises missing_default")]
+    public async Task PreReadyBooleanGetOrRaiseRaisesMissingDefault()
+    {
+        await using var client = TestSetup.NewClient(new QuonfigOptions
+        {
+            SdkKey = "itd-init-failure",
+            ApiUrls = new[] { "http://127.0.0.1:1", "http://127.0.0.1:2" },
+            StreamUrls = Array.Empty<string>(),
+            FallbackPollEnabled = false,
+            InitTimeout = TimeSpan.FromMilliseconds(500),
+            OnInitFailure = OnInitFailure.Continue,
+        });
+        await client.InitAsync();
+        Assert.Throws<QuonfigKeyNotFoundException>(() => client.GetBool("any-key"));
+    }
+
+    [Fact(DisplayName = "pre-ready STRING_LIST get_or_raise raises missing_default")]
+    public async Task PreReadyStringListGetOrRaiseRaisesMissingDefault()
+    {
+        await using var client = TestSetup.NewClient(new QuonfigOptions
+        {
+            SdkKey = "itd-init-failure",
+            ApiUrls = new[] { "http://127.0.0.1:1", "http://127.0.0.1:2" },
+            StreamUrls = Array.Empty<string>(),
+            FallbackPollEnabled = false,
+            InitTimeout = TimeSpan.FromMilliseconds(500),
+            OnInitFailure = OnInitFailure.Continue,
+        });
+        await client.InitAsync();
+        Assert.Throws<QuonfigKeyNotFoundException>(() => client.GetStringList("any-key"));
+    }
+
+    [Fact(DisplayName = "pre-ready DURATION get_or_raise raises missing_default")]
+    public async Task PreReadyDurationGetOrRaiseRaisesMissingDefault()
+    {
+        await using var client = TestSetup.NewClient(new QuonfigOptions
+        {
+            SdkKey = "itd-init-failure",
+            ApiUrls = new[] { "http://127.0.0.1:1", "http://127.0.0.1:2" },
+            StreamUrls = Array.Empty<string>(),
+            FallbackPollEnabled = false,
+            InitTimeout = TimeSpan.FromMilliseconds(500),
+            OnInitFailure = OnInitFailure.Continue,
+        });
+        await client.InitAsync();
+        Assert.Throws<QuonfigKeyNotFoundException>(() => client.GetDuration("any-key"));
+    }
+
+    [Fact(DisplayName = "pre-ready JSON get_or_raise raises missing_default")]
+    public async Task PreReadyJsonGetOrRaiseRaisesMissingDefault()
+    {
+        await using var client = TestSetup.NewClient(new QuonfigOptions
+        {
+            SdkKey = "itd-init-failure",
+            ApiUrls = new[] { "http://127.0.0.1:1", "http://127.0.0.1:2" },
+            StreamUrls = Array.Empty<string>(),
+            FallbackPollEnabled = false,
+            InitTimeout = TimeSpan.FromMilliseconds(500),
+            OnInitFailure = OnInitFailure.Continue,
+        });
+        await client.InitAsync();
+        Assert.Throws<QuonfigKeyNotFoundException>(() => client.GetJson("any-key"));
+    }
+
     [Fact(DisplayName = "init with on_init_failure fail raises at once when every delivery leg answers 404")]
     public async Task InitWithOnInitFailureFailRaisesAtOnceWhenEveryDeliveryLegAnswers404()
     {
@@ -568,17 +795,6 @@ public sealed class GetOrRaiseTests
         });
         var raised = Assert.Throws<QuonfigDecryptionException>(() => client.GetString("qf1.secret.low.order.ephemeral"));
         Assert.DoesNotContain("qf1-priv-", raised.Message, StringComparison.Ordinal);
-    }
-
-    [Fact(DisplayName = "raises unable_to_decrypt for a value that still carries decryptWith")]
-    public async Task RaisesUnableToDecryptForAValueThatStillCarriesDecryptwith()
-    {
-        await using var client = TestSetup.NewClient(new QuonfigOptions
-        {
-            Datadir = TestSetup.DATADIR,
-            Environment = TestSetup.ENV_ID,
-        });
-        Assert.Throws<QuonfigDecryptionException>(() => client.GetString("qf1.legacy.decrypt.with"));
     }
 
     [Fact(DisplayName = "raises an error if an env-var-provided duration 30s cannot be coerced")]

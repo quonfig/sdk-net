@@ -28,4 +28,13 @@ public enum ErrorCode
     /// earlier versions report these as <see cref="TypeMismatch"/>.
     /// </summary>
     ParseError,
+
+    /// <summary>
+    /// The client has no config yet: <c>Get*Details</c> called before the first config loaded (init
+    /// still pending, or it failed under <see cref="OnInitFailure.Continue"/>). The value is the
+    /// default. OpenFeature's <c>PROVIDER_NOT_READY</c>. Added in 3.0.0, after
+    /// <see cref="ParseError"/> so the existing members keep their values; earlier versions report
+    /// <see cref="FlagNotFound"/> here.
+    /// </summary>
+    ProviderNotReady,
 }

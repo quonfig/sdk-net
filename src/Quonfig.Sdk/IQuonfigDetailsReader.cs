@@ -22,7 +22,8 @@ public interface IQuonfigDetailsReader
     /// returned as stored with a success reason. <see cref="EvaluationDetails{T}.ValueType"/> names
     /// the stored value type.
     /// Never throws: a missing key returns a null value with <see cref="Reason.Error"/> and
-    /// <see cref="ErrorCode.FlagNotFound"/>, and an unresolvable value (unset or malformed
+    /// <see cref="ErrorCode.FlagNotFound"/> (<see cref="ErrorCode.ProviderNotReady"/> before the client
+    /// has config), and an unresolvable value (unset or malformed
     /// ENV_VAR, decryption failure) returns null with the same error code a typed getter reports
     /// (<see cref="ErrorCode.ParseError"/> for a malformed ENV_VAR value).
     /// </summary>
