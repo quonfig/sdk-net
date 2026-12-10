@@ -2,8 +2,21 @@
 
 ## Unreleased
 
+## 2.3.1 - 2026-12-10
+
 Faster reads with the same results (qfg-hcu43.6), plus tests, a benchmark runner and CI. No public
-API change and no change to any returned value or telemetry payload.
+API change and no change to any returned value or telemetry payload: the 20,000-case golden corpus
+replay produces the same output hash before and after.
+
+Measured on the cross-SDK bench workload (net8.0, .NET 8.0.27, telemetry at defaults, context
+passed per call; bytes exact, times approximate):
+
+- Targeted flag read: about 2.0 µs / 4,737 B before, about 1.0 µs / 1,560 B after.
+- Log-level read (four-rule config): about 2.1 µs / 4,849 B before, about 0.7 µs / 1,368 B after.
+- Static flag read: about 0.7 µs / 1,800 B before, about 0.2 µs / 144 B after.
+- Missing key: about 240 ns / 768 B before, about 20 ns / 0 B after.
+- With a reused context, a log-level read allocates 336 B instead of 3,840 B, and an `ILogger`
+  `IsEnabled` check for a category with no config allocates nothing (was 4,752 B).
 
 ### Added
 
@@ -53,6 +66,8 @@ API change and no change to any returned value or telemetry payload.
 - CI: a weekly Bench workflow (`.github/workflows/bench.yaml`, Monday 11:30 UTC and by hand) runs
   `scripts/bench.sh`, keeps the JSON lines as an artifact for 90 days, writes them to the job
   summary and posts the headline cases to Slack (qfg-hcu43.8). Never a PR check. CI only.
+- Packaging: the NuGet packages carry the Quonfig badge as their package icon, and the repo has an
+  Apache-2.0 `LICENSE` file (the package license expression was already Apache-2.0).
 - Tests: the net48 test host's `System.Text.Json` override is 10.0.16 (was 10.0.8). Advisory
   GHSA-jhxf-6qff-p2jg (published 2026-12-10, 10.0.0-10.0.15) made restore fail with NU1903 on every
   Test job. Test project only; the published packages keep the 8.0.6 floor.
