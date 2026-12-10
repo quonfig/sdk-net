@@ -50,6 +50,9 @@ API change and no change to any returned value or telemetry payload.
     so `IsEnabled` no longer copies the `ExecutionContext` twice per call.
 - CI pins integration-test-data at `v2026.12.09` (adds `bench/` and `corpus/golden-v1/`; no
   existing case changed).
+- Tests: the net48 test host's `System.Text.Json` override is 10.0.16 (was 10.0.8). Advisory
+  GHSA-jhxf-6qff-p2jg (published 2026-12-10, 10.0.0-10.0.15) made restore fail with NU1903 on every
+  Test job. Test project only; the published packages keep the 8.0.6 floor.
 
 ## 2.3.0 - 2026-11-30
 
