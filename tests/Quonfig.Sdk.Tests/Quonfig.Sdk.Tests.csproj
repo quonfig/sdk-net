@@ -35,8 +35,9 @@
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" PrivateAssets="all" />
     <!-- WireMock.Net.Minimal 2.x -> Scriban.Signed 7.x needs System.Text.Json >= 10.0.8 on
          netstandard2.0, above the SDK's 8.0.6 central pin. Raised here only, for the net48 test
-         host; the published Quonfig.Sdk packages keep the 8.0.6 floor (qfg-66ko.19). -->
-    <PackageReference Include="System.Text.Json" VersionOverride="10.0.8" />
+         host; the published Quonfig.Sdk packages keep the 8.0.6 floor (qfg-66ko.19). 10.0.16 is the
+         first release past GHSA-jhxf-6qff-p2jg (10.0.0-10.0.15), which NU1903 fails restore on. -->
+    <PackageReference Include="System.Text.Json" VersionOverride="10.0.16" />
   </ItemGroup>
 
   <ItemGroup>

@@ -53,6 +53,9 @@ API change and no change to any returned value or telemetry payload.
 - CI: a weekly Bench workflow (`.github/workflows/bench.yaml`, Monday 11:30 UTC and by hand) runs
   `scripts/bench.sh`, keeps the JSON lines as an artifact for 90 days, writes them to the job
   summary and posts the headline cases to Slack (qfg-hcu43.8). Never a PR check. CI only.
+- Tests: the net48 test host's `System.Text.Json` override is 10.0.16 (was 10.0.8). Advisory
+  GHSA-jhxf-6qff-p2jg (published 2026-12-10, 10.0.0-10.0.15) made restore fail with NU1903 on every
+  Test job. Test project only; the published packages keep the 8.0.6 floor.
 
 ## 2.3.0 - 2026-11-30
 
