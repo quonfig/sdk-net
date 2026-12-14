@@ -21,7 +21,7 @@ dotnet add package Quonfig.Sdk.Serilog
 Or via `<PackageReference>`:
 
 ```xml
-<PackageReference Include="Quonfig.Sdk" Version="2.3.1" />
+<PackageReference Include="Quonfig.Sdk" Version="3.0.0" />
 ```
 
 ## Packages
