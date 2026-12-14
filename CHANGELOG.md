@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 3.0.0 - 2026-12-14
+
 Major release (3.0.0, qfg-8seuf.29): the old `decryptWith` secret format is gone from the SDK, and
 readiness and telemetry flush move onto `IQuonfig`. qf1 (`qf1:<KEYSET>:<fp>:<payload>`) is the
 only secret format. CI pins integration-test-data at `v2026.12.10`.
