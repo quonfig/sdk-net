@@ -267,7 +267,7 @@ public sealed class Qf1HardeningTests : IDisposable
         var env = Qf1Vectors.Env(v.GetProperty("env"));
         var ct = Qf1.Parse(ciphertext, out _)!;
         var keys = Qf1.ParseKeyset(ct.Keyset, env[ct.Keyset], out _)!;
-        var held = keys[ct.Fingerprint];
+        var held = keys.Qf1[ct.Fingerprint];
         var shared = Qf1.SharedSecret(held.PrivateKey, ct.Ephemeral)!;
         var salt = ct.Ephemeral.Concat(held.PublicKey).ToArray();
         var prk = Qf1.HkdfExtract(salt, shared);
@@ -320,7 +320,7 @@ internal static class Qf1TestSeal
     internal static string Seal(string keyset, string envValue, byte[] plaintext)
     {
         var keys = Qf1.ParseKeyset(keyset, envValue, out _)!;
-        var recipient = keys.Values.First();
+        var recipient = keys.Qf1.Values.First();
         var ephemeralRaw = new byte[32];
         for (int i = 0; i < 32; i++) ephemeralRaw[i] = (byte)(i * 7 + 3);
         var ephemeral = new X25519PrivateKeyParameters(ephemeralRaw);
