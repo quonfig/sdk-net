@@ -94,11 +94,12 @@ public sealed class Qf1SecretsClientTests : IDisposable
     [Fact]
     public async Task FutureVersionKeysetEntry_IsSkippedWithOneWarning_AndTheQf1KeyDecrypts()
     {
-        // qfg-0wbpl.8, spec 6.2 step 4: a well-formed qf2-priv- entry next to the qf1 key is
+        // qfg-0wbpl.8, spec 6.2 step 4: a well-formed qf3-priv- entry next to the qf1 key is
         // skipped with one warning naming the keyset, the 1-based position and the version only.
+        // (The vectors used qf2-priv- as the stand-in until qf2 became a real format, qf2 spec 14.)
         var v = Qf1Vectors.Case("decryptOnly", "env-future-entry-after-qf1-key");
         var env = Qf1Vectors.Env(v.GetProperty("env"));
-        string futureBody = env["QUONFIG_KEYSET_TEST"].Split(',')[1].Substring("qf2-priv-".Length);
+        string futureBody = env["QUONFIG_KEYSET_TEST"].Split(',')[1].Substring("qf3-priv-".Length);
         Write("secrets", SecretKey, Doc(SecretKey, "secret", StringValue(v.GetProperty("ciphertext").GetString()!, confidential: true)));
         var logger = new CaptureLogger();
         await using var client = await NewClientAsync(EnvOf(env), logger);
@@ -111,7 +112,7 @@ public sealed class Qf1SecretsClientTests : IDisposable
         var warnings = logger.Lines.Where(l => l.Level == Microsoft.Extensions.Logging.LogLevel.Warning && l.Message.IndexOf("QUONFIG_KEYSET_TEST", StringComparison.Ordinal) >= 0).ToList();
 #pragma warning restore CA2249
         warnings.Should().HaveCount(1);
-        warnings[0].Message.Should().Contain("entry 2 (qf2)").And.NotContain(futureBody).And.NotContain("qf2-priv-");
+        warnings[0].Message.Should().Contain("entry 2 (qf3)").And.NotContain(futureBody).And.NotContain("qf3-priv-");
     }
 
     [Fact]
@@ -324,7 +325,7 @@ public sealed class Qf1SecretsClientTests : IDisposable
 
     private async Task AssertNoLeak(string ciphertext, Dictionary<string, string> env, string? plaintext)
     {
-        var forbidden = new List<string> { "qf1-priv-" };
+        var forbidden = new List<string> { "qf1-priv-", "qf2-priv-" };
         foreach (var value in env.Values)
         {
             foreach (var piece in value.Split(','))
@@ -350,7 +351,7 @@ public sealed class Qf1SecretsClientTests : IDisposable
             var ex = ((Action)(() => client.GetString(SecretKey))).Should().Throw<QuonfigDecryptionException>().Which;
             ex.InnerException.Should().BeNull();
             ex.Data.Count.Should().Be(0);
-            ex.Message.Should().Contain("qf1 ");
+            ex.Message.Should().MatchRegex(": qf[12] [a-z_]+: ");
             texts.Add(ex.Message);
             texts.Add(ex.ToString());
         }

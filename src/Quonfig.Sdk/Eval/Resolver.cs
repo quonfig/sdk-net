@@ -9,13 +9,14 @@ namespace Quonfig.Sdk.Eval;
 
 /// <summary>
 /// Post-evaluation value resolution: walks a candidate <see cref="Value"/> through ENV_VAR
-/// provisioning → weighted-variant bucketing → type coercion, and decrypts qf1 secrets (the
+/// provisioning → weighted-variant bucketing → type coercion, and decrypts qf1 and qf2 secrets (the
 /// order matches the other SDKs so the .NET SDK produces the same final value for the same stored
 /// payload).
 ///
 /// <para>Plain (non-PROVIDED, non-WEIGHTED, non-secret) values pass through unchanged. A value of
-/// a <see cref="ConfigType.Secret"/> row is a qf1 string (spec
-/// <c>project/plans/secrets-qf1-spec.md</c>) decrypted on every get with private keys read from the
+/// a <see cref="ConfigType.Secret"/> row is a qf1 or qf2 string (specs
+/// <c>project/plans/secrets-qf1-spec.md</c> and <c>secrets-qf2-spec.md</c>) decrypted on every get
+/// with private keys read from the
 /// <c>QUONFIG_KEYSET*</c> env var it names, through <see cref="EnvLookup"/>.</para>
 /// </summary>
 public sealed class Resolver
@@ -300,17 +301,17 @@ public sealed class Resolver
         };
     }
 
-    // ----- qf1 secrets -----
+    // ----- qf1 and qf2 secrets -----
 
     // Spec 8 and 9.3: a failure fails only this get, with QuonfigDecryptionException. The message
-    // is the qf1 class and detail (keyset and fingerprints only) plus the config key; no inner
+    // is the qf1 or qf2 class and detail (keyset and fingerprints only) plus the config key; no inner
     // exception, so no library text, key material, payload or plaintext can ride along.
     private Value ResolveSecret(Value candidate, string configKey)
     {
         if (candidate.Type != ValueType.String || candidate.Payload is not string stored)
         {
             throw new QuonfigDecryptionException(
-                $"config \"{configKey}\": qf1 {Qf1Error.Malformed}: a secret value must be a qf1 string");
+                $"config \"{configKey}\": qf1 {Qf1Error.Malformed}: a secret value must be a qf1 or qf2 string");
         }
 
         string? plaintext = _qf1.Decrypt(stored, out var error);
