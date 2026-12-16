@@ -223,6 +223,13 @@ internal static class XWing
             }
         }
 
+        // Keep MLKem's public members in a trimmed app, since they are reached only by reflection.
+        [System.Diagnostics.CodeAnalysis.DynamicDependency(
+            System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicMethods | System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicProperties,
+            "System.Security.Cryptography.MLKem", "System.Security.Cryptography")]
+        [System.Diagnostics.CodeAnalysis.DynamicDependency(
+            System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicProperties,
+            "System.Security.Cryptography.MLKemAlgorithm", "System.Security.Cryptography")]
         internal static IXWingPrimitives Probe()
         {
             string? missing = null;
@@ -306,9 +313,23 @@ internal static class XWing
 
             public byte[] EncapsulationKey { get; }
 
-            public byte[] Decapsulate(byte[] ciphertext) => (byte[])Invoke(_owner._decapsulate, _key, ciphertext)!;
+            // A held key is shared by every read of its keyset; the BCL does not promise that one
+            // MLKem instance is safe for concurrent use, so serialize (decapsulation takes microseconds).
+            public byte[] Decapsulate(byte[] ciphertext)
+            {
+                lock (_key)
+                {
+                    return (byte[])Invoke(_owner._decapsulate, _key, ciphertext)!;
+                }
+            }
 
-            public void Dispose() => _key.Dispose();
+            public void Dispose()
+            {
+                lock (_key)
+                {
+                    _key.Dispose();
+                }
+            }
         }
     }
 #endif
