@@ -1,6 +1,7 @@
 using System;
-using System.Reflection;
 using System.Security.Cryptography;
+using Org.BouncyCastle.Crypto.Digests;
+using Org.BouncyCastle.Crypto.Kems;
 using Org.BouncyCastle.Crypto.Parameters;
 
 namespace Quonfig.Sdk.Crypto;
@@ -61,8 +62,8 @@ internal sealed class XWingKey : IDisposable
 /// <summary>
 /// X-Wing as a bare KEM, decapsulation side (qf2 spec 5.2; <c>draft-connolly-cfrg-xwing-kem-11</c>
 /// section 5). X25519 is the qf1 machinery (<see cref="Qf1.SharedSecret"/>, BouncyCastle). ML-KEM-768,
-/// SHA3-256 and SHAKE256 come from the BCL where the runtime has them (<see cref="Default"/>); this
-/// SDK adds no package for them and raises no runtime floor (qf2 spec 9.4, decision B).
+/// SHA3-256 and SHAKE256 come from the same BouncyCastle package (<see cref="Default"/>), as the qf2
+/// spec 5.2 platform table says for .NET: no package added and no runtime floor raised (decision B).
 /// </summary>
 internal static class XWing
 {
@@ -78,8 +79,8 @@ internal static class XWing
     private static readonly Lazy<IXWingPrimitives> DefaultPrimitives = new(Probe);
 
     /// <summary>
-    /// The BCL primitives, probed once per process (qf2 spec 9.4): by trying them, never by
-    /// comparing version numbers.
+    /// The SDK's primitives (BouncyCastle), probed once per process (qf2 spec 9.4): by trying them,
+    /// never by comparing version numbers.
     /// </summary>
     internal static IXWingPrimitives Default => DefaultPrimitives.Value;
 
@@ -88,8 +89,8 @@ internal static class XWing
 
     /// <summary>What a runtime needs for qf2, for the <c>unsupported_runtime</c> text (spec 9.2).</summary>
     internal const string Requirement =
-        ".NET 10 or later on a platform whose crypto library has ML-KEM-768, SHA3-256 and SHAKE256 " +
-        "(Linux with OpenSSL 3.5 or later, or Windows with ML-KEM in CNG)";
+        "BouncyCastle.Cryptography with ML-KEM-768, SHA3-256 and SHAKE256 " +
+        "(this package is built against 2.7.0; an app that binds an older BouncyCastle may lack them)";
 
     /// <summary>
     /// Key expansion from the 32-byte seed: SHAKE256(seed, 96) = d || z || sk_X, the ML-KEM-768 key
@@ -157,14 +158,7 @@ internal static class XWing
         return ss;
     }
 
-    private static IXWingPrimitives Probe()
-    {
-#if NET8_0_OR_GREATER
-        return BclPrimitives.Probe();
-#else
-        return new UnavailablePrimitives("ML-KEM-768, SHA3-256 and SHAKE256 (this is the netstandard2.0 build)");
-#endif
-    }
+    private static IXWingPrimitives Probe() => BouncyCastlePrimitives.Probe();
 
     private sealed class UnavailablePrimitives : IXWingPrimitives
     {
@@ -179,93 +173,39 @@ internal static class XWing
         public IMlKem768DecapsulationKey ImportMlKem768Seed(byte[] seed) => throw new PlatformNotSupportedException(Missing);
     }
 
-#if NET8_0_OR_GREATER
     /// <summary>
-    /// SHA3-256 and SHAKE256 from the BCL (net8.0 has the types; the platform decides
-    /// <c>IsSupported</c>), and <c>System.Security.Cryptography.MLKem</c>, which arrives in .NET 10.
-    /// This assembly targets net8.0, so ML-KEM is reached by reflection on the running framework:
-    /// an app on .NET 10 gets it, an app on .NET 8 or 9 gets <c>unsupported_runtime</c>. Only the
-    /// <c>byte[]</c> overloads are used, so nothing span-typed crosses the reflection boundary.
+    /// ML-KEM-768, SHA3-256 and SHAKE256 from BouncyCastle.Cryptography, already a dependency of this
+    /// package on every target for qf1's X25519 (qf2 spec 5.2, .NET row: no package added, no floor
+    /// raised). The same code runs on net8.0, netstandard2.0 and any OS.
     /// </summary>
-    private sealed class BclPrimitives : IXWingPrimitives
+    private sealed class BouncyCastlePrimitives : IXWingPrimitives
     {
-        private readonly object _algorithm;
-        private readonly MethodInfo _importPrivateSeed;
-        private readonly MethodInfo _decapsulate;
-        private readonly MethodInfo _exportEncapsulationKey;
-
-        private BclPrimitives(object algorithm, MethodInfo importPrivateSeed, MethodInfo decapsulate, MethodInfo exportEncapsulationKey)
-        {
-            _algorithm = algorithm;
-            _importPrivateSeed = importPrivateSeed;
-            _decapsulate = decapsulate;
-            _exportEncapsulationKey = exportEncapsulationKey;
-        }
-
         public string? Missing => null;
 
-        public byte[] Shake256(byte[] data, int outputLength) => System.Security.Cryptography.Shake256.HashData(data, outputLength);
-
-        public byte[] Sha3_256(byte[] data) => SHA3_256.HashData(data);
-
-        public IMlKem768DecapsulationKey ImportMlKem768Seed(byte[] seed)
+        public byte[] Shake256(byte[] data, int outputLength)
         {
-            var key = (IDisposable)Invoke(_importPrivateSeed, null, _algorithm, seed)!;
-            try
-            {
-                var ek = (byte[])Invoke(_exportEncapsulationKey, key)!;
-                return new MlKemHandle(this, key, ek);
-            }
-            catch
-            {
-                key.Dispose();
-                throw;
-            }
+            var d = new ShakeDigest(256);
+            d.BlockUpdate(data, 0, data.Length);
+            var output = new byte[outputLength];
+            d.OutputFinal(output, 0, outputLength);
+            return output;
         }
 
-        // Keep MLKem's public members in a trimmed app, since they are reached only by reflection.
-        [System.Diagnostics.CodeAnalysis.DynamicDependency(
-            System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicMethods | System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicProperties,
-            "System.Security.Cryptography.MLKem", "System.Security.Cryptography")]
-        [System.Diagnostics.CodeAnalysis.DynamicDependency(
-            System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicProperties,
-            "System.Security.Cryptography.MLKemAlgorithm", "System.Security.Cryptography")]
+        public byte[] Sha3_256(byte[] data)
+        {
+            var d = new Sha3Digest(256);
+            d.BlockUpdate(data, 0, data.Length);
+            var output = new byte[32];
+            d.DoFinal(output, 0);
+            return output;
+        }
+
+        public IMlKem768DecapsulationKey ImportMlKem768Seed(byte[] seed) => new MlKemHandle(seed);
+
+        // Probe by trying (qf2 spec 9.4): a seed import, an export, a decapsulation, both hashes.
         internal static IXWingPrimitives Probe()
         {
-            string? missing = null;
-            void Need(string what) => missing = missing is null ? what : missing + ", " + what;
-
-            if (!SHA3_256.IsSupported) Need("SHA3-256");
-            if (!System.Security.Cryptography.Shake256.IsSupported) Need("SHAKE256");
-
-            Type? mlKem = typeof(SHA3_256).Assembly.GetType("System.Security.Cryptography.MLKem", throwOnError: false);
-            Type? algType = typeof(SHA3_256).Assembly.GetType("System.Security.Cryptography.MLKemAlgorithm", throwOnError: false);
-            MethodInfo? import = null, decaps = null, export = null;
-            object? alg = null;
-            if (mlKem is null || algType is null)
-            {
-                Need("System.Security.Cryptography.MLKem (.NET 10)");
-            }
-            else
-            {
-                import = mlKem.GetMethod("ImportPrivateSeed", BindingFlags.Public | BindingFlags.Static, null, new[] { algType, typeof(byte[]) }, null);
-                decaps = mlKem.GetMethod("Decapsulate", BindingFlags.Public | BindingFlags.Instance, null, new[] { typeof(byte[]) }, null);
-                export = mlKem.GetMethod("ExportEncapsulationKey", BindingFlags.Public | BindingFlags.Instance, null, Type.EmptyTypes, null);
-                alg = algType.GetProperty("MLKem768", BindingFlags.Public | BindingFlags.Static)?.GetValue(null);
-                var isSupported = mlKem.GetProperty("IsSupported", BindingFlags.Public | BindingFlags.Static)?.GetValue(null) as bool?;
-                if (import is null || decaps is null || export is null || alg is null || isSupported is null)
-                {
-                    Need("ML-KEM-768 (System.Security.Cryptography.MLKem lacks the .NET 10 members)");
-                }
-                else if (isSupported != true)
-                {
-                    Need("ML-KEM-768 in the platform crypto library (MLKem.IsSupported is false)");
-                }
-            }
-            if (missing is not null) return new UnavailablePrimitives(missing);
-
-            // Try every primitive once: a seed import, an export, a decapsulation, both hashes.
-            var candidate = new BclPrimitives(alg!, import!, decaps!, export!);
+            var candidate = new BouncyCastlePrimitives();
             try
             {
                 if (candidate.Sha3_256(new byte[1]).Length != 32 || candidate.Shake256(new byte[1], 96).Length != 96)
@@ -279,58 +219,39 @@ internal static class XWing
                 }
             }
             catch (Exception ex) when (ex is CryptographicException || ex is PlatformNotSupportedException || ex is NotSupportedException
-                || ex is InvalidOperationException || ex is ArgumentException || ex is MemberAccessException)
+                || ex is InvalidOperationException || ex is ArgumentException || ex is MissingMemberException || ex is TypeLoadException)
             {
-                return new UnavailablePrimitives("ML-KEM-768, SHA3-256 or SHAKE256 (self-test failed: " + ex.GetType().Name + ")");
+                return new UnavailablePrimitives("ML-KEM-768, SHA3-256 or SHAKE256 from BouncyCastle.Cryptography (self-test failed: " + ex.GetType().Name + ")");
             }
             return candidate;
         }
 
-        private static object? Invoke(MethodInfo method, object? target, params object?[] args)
-        {
-            try
-            {
-                return method.Invoke(target, args);
-            }
-            catch (TargetInvocationException ex) when (ex.InnerException is not null)
-            {
-                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex.InnerException).Throw();
-                throw;
-            }
-        }
-
         private sealed class MlKemHandle : IMlKem768DecapsulationKey
         {
-            private readonly BclPrimitives _owner;
-            private readonly IDisposable _key;
+            private readonly MLKemPrivateKeyParameters _priv;
 
-            internal MlKemHandle(BclPrimitives owner, IDisposable key, byte[] encapsulationKey)
+            internal MlKemHandle(byte[] seed)
             {
-                _owner = owner;
-                _key = key;
-                EncapsulationKey = encapsulationKey;
+                _priv = MLKemPrivateKeyParameters.FromSeed(MLKemParameters.ml_kem_768, seed);
+                EncapsulationKey = _priv.GetPublicKeyEncoded();
             }
 
             public byte[] EncapsulationKey { get; }
 
-            // A held key is shared by every read of its keyset; the BCL does not promise that one
-            // MLKem instance is safe for concurrent use, so serialize (decapsulation takes microseconds).
+            // A held key is shared by every read of its keyset. Each call gets its own decapsulator,
+            // and the key parameters are only read, so concurrent reads need no lock.
             public byte[] Decapsulate(byte[] ciphertext)
             {
-                lock (_key)
-                {
-                    return (byte[])Invoke(_owner._decapsulate, _key, ciphertext)!;
-                }
+                var kem = new MLKemDecapsulator(MLKemParameters.ml_kem_768);
+                kem.Init(_priv);
+                var ss = new byte[32];
+                kem.Decapsulate(ciphertext, 0, ciphertext.Length, ss, 0, ss.Length);
+                return ss;
             }
 
             public void Dispose()
             {
-                lock (_key)
-                {
-                    _key.Dispose();
-                }
             }
         }
     }
-#endif
 }

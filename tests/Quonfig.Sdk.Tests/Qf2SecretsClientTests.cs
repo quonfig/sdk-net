@@ -14,11 +14,11 @@ using Xunit;
 namespace Quonfig.Sdk.Tests;
 
 /// <summary>
-/// qf2 secrets through the public client, with this runtime's own X-Wing probe
-/// (<see cref="XWing.Default"/>): a qf2 secret decrypts where the runtime can perform X-Wing and
-/// fails that one get with <c>qf2 unsupported_runtime</c> where it cannot; either way a qf1 secret
-/// on the same mixed keyset keeps decrypting, startup never fails, and nothing secret leaks
-/// (qf2 spec 8, 9.3, 9.4).
+/// qf2 secrets through the public client, with the SDK's own X-Wing primitives
+/// (<see cref="XWing.Default"/>, BouncyCastle): a qf2 secret and a qf1 secret on the same mixed
+/// keyset both decrypt on every runtime, startup never fails, and nothing secret leaks
+/// (qf2 spec 8, 9.3). <c>unsupported_runtime</c> is covered with the primitives forced off in
+/// <see cref="Crypto.Qf2UnsupportedRuntimeTests"/>.
 /// </summary>
 public sealed class Qf2SecretsClientTests : IDisposable
 {
@@ -63,7 +63,7 @@ public sealed class Qf2SecretsClientTests : IDisposable
         "\"default\": { \"rules\": [ { \"criteria\": [ { \"operator\": \"ALWAYS_TRUE\" } ], \"value\": " + valueJson + " } ] } }";
 
     [Fact]
-    public async Task MixedKeyset_Qf2SecretFollowsTheProbe_Qf1SecretAlwaysDecrypts()
+    public async Task MixedKeyset_Qf2AndQf1SecretsBothDecrypt()
     {
         // One env var holds the mixed keyset's qf1 key and qf2 key (qf2 spec 6.2).
         var env = Qf1Vectors.Env(Qf2Vectors.Root.GetProperty("positiveEnv"));
@@ -84,20 +84,9 @@ public sealed class Qf2SecretsClientTests : IDisposable
         client.GetString(PlainKey).Should().Be("hi");
         client.GetString(Qf1Key).Should().Be(Legacy.GetProperty("plaintext").GetString());
 
-        string? missing = XWing.Default.Missing;
-        if (missing is null)
-        {
-            client.GetString(Qf2Key).Should().Be(Mixed.GetProperty("plaintext").GetString());
-        }
-        else
-        {
-            client.GetString(Qf2Key, defaultValue: "DEFAULT").Should().Be("DEFAULT");
-            var ex = ((Action)(() => client.GetString(Qf2Key))).Should().Throw<QuonfigDecryptionException>().Which;
-            ex.Message.Should().StartWith("config \"" + Qf2Key + "\": qf2 unsupported_runtime: value is encrypted to QUONFIG_KEYSET_TEST_MIXED fingerprint ");
-            ex.InnerException.Should().BeNull();
-            // Fails that one value: the qf1 secret still decrypts afterwards.
-            client.GetString(Qf1Key).Should().Be(Legacy.GetProperty("plaintext").GetString());
-        }
+        // qf2 decrypts on every runtime (BouncyCastle ML-KEM, qf2 spec 5.2).
+        client.GetString(Qf2Key).Should().Be(Mixed.GetProperty("plaintext").GetString());
+        client.GetString(Qf1Key).Should().Be(Legacy.GetProperty("plaintext").GetString());
 
         // No key material, env value or payload in anything the client said.
         var texts = logger.Lines.Select(l => l.Message).Concat(logger.Exceptions.Select(e => e.ToString())).ToList();

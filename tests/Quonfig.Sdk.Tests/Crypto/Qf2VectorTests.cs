@@ -16,12 +16,12 @@ namespace Quonfig.Sdk.Tests.Crypto;
 /// draft's own vectors, every positive case with every intermediate a reader can reach, decryptOnly,
 /// every negative case with its exact class, and the private-entry and env-value key entry cases.
 ///
-/// <para>Each case runs once per X-Wing primitive set: <c>bcl</c> is what the SDK uses
-/// (<see cref="XWing.Default"/>, ML-KEM from <c>System.Security.Cryptography.MLKem</c>), and runs
-/// only where this runtime's probe says it can (.NET 10 on a platform with ML-KEM);
-/// <c>bouncycastle</c> is a test-only set that checks the composition on every runner. Set
-/// <c>QUONFIG_TEST_REQUIRE_XWING=1</c> to make a runtime without the BCL primitives a failure
-/// instead of a skip (the CI X-Wing job does).</para>
+/// <para>Each case runs once per X-Wing primitive set: <c>sdk</c> is what the SDK uses
+/// (<see cref="XWing.Default"/>, BouncyCastle ML-KEM, on every runner); <c>bcl</c> is a test-only
+/// second implementation (<see cref="BclXWingPrimitives"/>, <c>System.Security.Cryptography.MLKem</c>)
+/// that runs only where the runtime has a platform ML-KEM (.NET 10 on OpenSSL 3.5+ or CNG). Set
+/// <c>QUONFIG_TEST_REQUIRE_BCL_MLKEM=1</c> to make a runtime without the BCL primitives a failure
+/// instead of a skip (the CI xwing job does).</para>
 /// </summary>
 public sealed class Qf2VectorTests
 {
@@ -31,9 +31,12 @@ public sealed class Qf2VectorTests
     {
         var d = new Dictionary<string, IXWingPrimitives>(StringComparer.Ordinal)
         {
-            ["bouncycastle"] = BouncyCastleXWingPrimitives.Instance,
+            ["sdk"] = XWing.Default,
         };
-        if (XWing.Default.Missing is null) d["bcl"] = XWing.Default;
+#if NET8_0_OR_GREATER
+        var bcl = BclXWingPrimitives.Probe(out _);
+        if (bcl is not null) d["bcl"] = bcl;
+#endif
         return d;
     }
 
@@ -90,16 +93,41 @@ public sealed class Qf2VectorTests
     }
 
     [Fact]
-    public void BclProbe_IsAvailableWhenRequired()
+    public void DefaultPrimitives_AreAvailableOnEveryRuntime()
     {
-        // The probe runs once per process; it names what is missing when it says no.
-        var missing = XWing.Default.Missing;
-        if (Environment.GetEnvironmentVariable("QUONFIG_TEST_REQUIRE_XWING") == "1")
-        {
-            missing.Should().BeNull("QUONFIG_TEST_REQUIRE_XWING=1 says this runtime has ML-KEM-768, SHA3-256 and SHAKE256");
-        }
-        if (missing is not null) missing.Should().NotBeEmpty();
+        // qf2 spec 5.2, .NET row: BouncyCastle ML-KEM, already a dependency, today's floor. So the
+        // SDK's own primitives (probed once per process) say yes on .NET 8, .NET Framework and macOS.
+        XWing.Default.Missing.Should().BeNull();
         ReferenceEquals(XWing.Default, XWing.Default).Should().BeTrue();
+    }
+
+    [Fact]
+    public void BclCrossCheck_IsAvailableWhenRequired()
+    {
+        if (Environment.GetEnvironmentVariable("QUONFIG_TEST_REQUIRE_BCL_MLKEM") != "1") return;
+#if NET8_0_OR_GREATER
+        BclXWingPrimitives.Probe(out var missing).Should().NotBeNull(
+            "QUONFIG_TEST_REQUIRE_BCL_MLKEM=1 says this runtime has a platform ML-KEM-768 (missing: {0})", missing);
+#else
+        throw new InvalidOperationException("QUONFIG_TEST_REQUIRE_BCL_MLKEM=1 needs a net8.0 test host");
+#endif
+    }
+
+    [Fact]
+    public void DefaultPrimitives_DecryptConcurrently()
+    {
+        // One held key serves every read of its keyset, from any thread (no lock in the SDK path).
+        var v = Qf2Vectors.Case("decryptOnly", "env-mixed-qf1-and-qf2");
+        var env = Qf1Vectors.Env(v.GetProperty("env"));
+        var reader = new Qf1Reader(n => env.TryGetValue(n, out var x) ? x : null, null, XWing.Default);
+        var ciphertext = v.GetProperty("ciphertext").GetString()!;
+        var expected = v.GetProperty("plaintext").GetString();
+        var results = new System.Collections.Concurrent.ConcurrentBag<string?>();
+        System.Threading.Tasks.Parallel.For(0, 2000, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = 16 }, _ =>
+        {
+            results.Add(reader.Decrypt(ciphertext, out var error) ?? "error: " + error!.Message);
+        });
+        results.Should().HaveCount(2000).And.OnlyContain(r => r == expected);
     }
 
     [Fact]
@@ -291,7 +319,7 @@ public sealed class Qf2VectorTests
         // Lookup is by keyset, format and fingerprint (qf2 spec 8 step 4).
         var v = Qf2Vectors.Case("keyEntryCases", "env-mixed");
         var keys = Qf1.ParseKeyset("QUONFIG_KEYSET_TEST_MIXED", v.GetProperty("input").GetString(), out var error, out _, null,
-            BouncyCastleXWingPrimitives.Instance);
+            XWing.Default);
         error.Should().BeNull();
         keys!.Qf1.Keys.Should().Equal("b3f48931");
         keys.Qf2.Keys.Should().Equal("b0e76c9b");

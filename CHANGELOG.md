@@ -7,12 +7,13 @@
 - **Reads qf2 secrets** (qfg-71so0.8; `project/plans/secrets-qf2-spec.md`). A `qf2:` value (the
   X-Wing KEM: X25519 together with ML-KEM-768, then HKDF-SHA256 and AES-256-GCM as qf1) decrypts
   with a `qf2-priv-` entry from the keyset env var, which may hold qf1 and qf2 entries in any
-  order. Lookup is by keyset, format and fingerprint. No package is added: ML-KEM-768, SHA3-256 and
-  SHAKE256 come from the .NET base class library (`System.Security.Cryptography.MLKem`, .NET 10,
-  on Linux with OpenSSL 3.5+ or Windows with ML-KEM in CNG), probed once per process. Elsewhere
-  (.NET 8/9, .NET Framework, macOS, OpenSSL 3.0) a qf2 value fails that read with the new class
+  order. Lookup is by keyset, format and fingerprint. No package is added and no runtime floor is
+  raised: ML-KEM-768, SHA3-256 and SHAKE256 come from `BouncyCastle.Cryptography`, already a
+  dependency for qf1, so qf2 works on .NET 8+, .NET Framework and every OS. A once-per-process
+  probe tries the primitives; if it fails, a qf2 value fails that read with the new class
   `qf2 unsupported_runtime`, and qf1 values keep working. CI pins integration-test-data at
-  `v2026.12.16.1` and adds an `xwing` job (.NET 10 on Alpine, OpenSSL 3.5).
+  `v2026.12.16.1` and adds an `xwing` job that cross-checks the qf2 vectors against the BCL's
+  `MLKem` (.NET 10 on Alpine, OpenSSL 3.5).
 
 ### Changed
 

@@ -111,14 +111,13 @@ each read, whichever format it is in.
   `QuonfigDecryptionException` with no default under `OnNoDefault.Throw`. The message is
   `config "<key>": qf1 <class>: ...` or `qf2 <class>: ...` (for example `keyset_missing`,
   `key_not_held`) and names keysets and key fingerprints only, never key material or the value.
-- **qf2 needs a runtime with ML-KEM.** The SDK reads qf2 with the .NET base class library only (no
-  extra package): `System.Security.Cryptography.MLKem` (.NET 10 or later) plus SHA3-256 and
-  SHAKE256, on a platform whose crypto library has ML-KEM-768: Linux with OpenSSL 3.5 or later
-  (for example Alpine 3.22+, Debian 13), or Windows with ML-KEM in CNG. It checks once per process
-  by trying the primitives. Where they are missing (.NET 8 or 9, .NET Framework, macOS, Linux with
-  OpenSSL 3.0 such as Ubuntu 24.04) a qf2 secret fails that read only, with
-  `qf2 unsupported_runtime: ...` naming what is missing; qf1 secrets keep working, and a
-  `qf2-priv-` entry in the env var is still checked for form but otherwise ignored.
+- **qf2 works on every runtime this package supports.** ML-KEM-768, SHA3-256 and SHAKE256 come
+  from `BouncyCastle.Cryptography`, which this package already depends on for qf1's X25519, so
+  qf2 needs no extra package and no newer .NET: .NET 8 or later and .NET Framework
+  (netstandard2.0), on any OS, whatever the platform's OpenSSL. The SDK checks once per process by
+  trying the primitives; if that ever fails (for example an app that forces an older BouncyCastle
+  without ML-KEM), a qf2 secret fails that read only, with `qf2 unsupported_runtime: ...` naming
+  what is missing, and qf1 secrets keep working.
 - **Before you put a `qf2-priv-` entry in an env var, paste it whole.** From the release that reads
   qf2, a malformed `qf2-priv-` entry (for example a truncated paste) makes the whole keyset
   `keyset_invalid`, failing its qf1 secrets too; 3.0.0 skipped such an entry with a warning. Check
@@ -137,7 +136,7 @@ each read, whichever format it is in.
 - **Minimum SDK version for qf2: the first release after 3.0.0.** 3.0.0 fails a `qf2:` value with
   `qf1 unsupported_version`; 2.x also fails every secret on a keyset whose env var holds a
   `qf2-priv-` entry. Before a keyset is rotated to a qf2 key, every service that reads it must run
-  the qf2-reading release on a runtime that has ML-KEM (above).
+  the qf2-reading release.
 
 ## Startup failure (`InitTimeout` / `OnInitFailure`)
 
@@ -272,10 +271,10 @@ appropriate host is chosen per cell in `.github/workflows/test.yaml`.
 
 `Quonfig.Sdk` depends on `BouncyCastle.Cryptography` on both targets: X25519 for secrets is not in
 the .NET base class library. On `netstandard2.0` it also provides AES-GCM; `net8.0` uses the BCL's
-`AesGcm`. qf2's ML-KEM-768, SHA3-256 and SHAKE256 come from the BCL only (`MLKem` is reached by
-reflection, since the library targets net8.0). The qf2 vector tests also run on a test-only
-BouncyCastle primitive set, so the composition is checked on every runner; the `xwing` CI job runs
-them on the SDK's own BCL path (.NET 10, Alpine, OpenSSL 3.5).
+`AesGcm`. qf2's ML-KEM-768, SHA3-256 and SHAKE256 also come from BouncyCastle, on both targets
+(qf2 spec 5.2). The qf2 vector tests run on that path on every runner, and the `xwing` CI job also
+runs them on a test-only second implementation from the BCL (`System.Security.Cryptography.MLKem`
+on .NET 10, Alpine, OpenSSL 3.5) as a cross-check.
 
 ## Layout
 

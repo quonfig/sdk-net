@@ -134,12 +134,11 @@ jobs:
           path: sdk-net/tests/**/TestResults/*.trx
           if-no-files-found: ignore
 
-  # qf2 secrets on a runtime that CAN perform X-Wing (qf2 spec 9.4). The matrix above runs .NET 8
-  # and .NET Framework, where the probe says no (unsupported_runtime) and the qf2 vectors run only
-  # on the test-only BouncyCastle primitives. Here the same net8.0 test build runs on the .NET 10
-  # runtime of an Alpine image whose OpenSSL (3.5) has ML-KEM, so every qf2 vector also runs on the
-  # SDK's own BCL path; QUONFIG_TEST_REQUIRE_XWING=1 makes a probe that says no a failure, not a
-  # skip. The tests run in `docker run`, not a job container: JavaScript actions cannot run in an
+  # qf2 cross-check. The SDK's X-Wing primitives are BouncyCastle (qf2 spec 5.2), and the matrix
+  # above runs every qf2 vector on them. Here the same net8.0 test build runs on the .NET 10 runtime
+  # of an Alpine image whose OpenSSL (3.5) has ML-KEM, so every qf2 vector also runs on a test-only
+  # second implementation from the BCL (System.Security.Cryptography.MLKem);
+  # QUONFIG_TEST_REQUIRE_BCL_MLKEM=1 makes a runtime without it a failure, not a skip. The tests run in `docker run`, not a job container: JavaScript actions cannot run in an
   # Alpine (musl) container. Image pinned by digest; bump it with the ITD/actions pins.
   xwing:
     name: Test qf2 X-Wing (.NET 10, OpenSSL 3.5)
@@ -169,7 +168,7 @@ jobs:
       - name: Test on .NET 10 with ML-KEM (Alpine, OpenSSL 3.5)
         run: |
           docker run --rm -v "$GITHUB_WORKSPACE:/w" -w /tmp \
-            -e DOTNET_ROLL_FORWARD=Major -e QUONFIG_TEST_REQUIRE_XWING=1 \
+            -e DOTNET_ROLL_FORWARD=Major -e QUONFIG_TEST_REQUIRE_BCL_MLKEM=1 \
             -e DOTNET_CLI_TELEMETRY_OPTOUT=1 -e DOTNET_NOLOGO=1 \
             mcr.microsoft.com/dotnet/sdk:10.0-alpine@sha256:044eb0d119adb0b9f8a2a9ad039742d61aa70ff17a8e9d67648464250da0193e \
             sh -c 'dotnet --list-runtimes && apk info -v 2>/dev/null | grep "^libcrypto3" && \

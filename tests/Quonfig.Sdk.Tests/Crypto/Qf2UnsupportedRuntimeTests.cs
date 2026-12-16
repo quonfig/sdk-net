@@ -15,7 +15,7 @@ namespace Quonfig.Sdk.Tests.Crypto;
 /// </summary>
 public sealed class Qf2UnsupportedRuntimeTests
 {
-    private static readonly IXWingPrimitives NoXWing = XWing.Unavailable("System.Security.Cryptography.MLKem (forced off by the test)");
+    private static readonly IXWingPrimitives NoXWing = XWing.Unavailable("ML-KEM-768 (forced off by the test)");
 
     public static IEnumerable<object[]> Qf2Values =>
         Qf2Vectors.Section("positive").Concat(Qf2Vectors.Section("decryptOnly")).Concat(Qf2Vectors.Section("negative"))
@@ -45,7 +45,7 @@ public sealed class Qf2UnsupportedRuntimeTests
         var parts = ciphertext.Split(':');
         // Names the keyset and fingerprint, what is missing, and the version that has it (9.2).
         error.Message.Should().StartWith("qf2 unsupported_runtime: value is encrypted to " + parts[1] + " fingerprint " + parts[2]);
-        error.Message.Should().Contain(".NET 10").And.Contain("forced off by the test").And.Contain("running");
+        error.Message.Should().Contain(XWing.Requirement).And.Contain("forced off by the test").And.Contain("running");
         error.Message.Should().NotContain(parts[3]);
     }
 
