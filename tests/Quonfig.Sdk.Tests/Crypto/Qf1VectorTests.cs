@@ -194,7 +194,7 @@ public sealed class Qf1VectorTests
                 if (p.Length >= 8) error.Message.Should().NotContain(p);
             }
         }
-        error.Message.Should().NotContain("qf1-priv-");
+        error.Message.Should().NotContain("qf1-priv-").And.NotContain("qf2-priv-").And.NotContain("qf3-priv-");
         var parts = ciphertext.Split(':');
         if (parts.Length == 4 && parts[3].Length >= 16) error.Message.Should().NotContain(parts[3]);
         if (expected == Qf1Error.KeyNotHeld || expected == Qf1Error.KeysetMissing || expected == Qf1Error.KeysetInvalid)
@@ -243,7 +243,7 @@ public sealed class Qf1VectorTests
         if (v.TryGetProperty("expectedFingerprints", out var fps))
         {
             error.Should().BeNull();
-            keys!.Keys.Should().BeEquivalentTo(fps.EnumerateArray().Select(f => f.GetString()));
+            keys!.Fingerprints.Should().BeEquivalentTo(fps.EnumerateArray().Select(f => f.GetString()));
             // Spec 6.2 step 4: future-version entries are skipped, by 1-based position and version.
             var expectedSkipped = v.TryGetProperty("expectedSkipped", out var es)
                 ? es.EnumerateArray().Select(e => (e.GetProperty("position").GetInt32(), e.GetProperty("version").GetString()!)).ToList()
@@ -271,7 +271,7 @@ public sealed class Qf1VectorTests
         // ",, A ,\n, B" -> pieces A and B; the bad entry B is entry 2, not piece 5.
         var good = Qf1Vectors.Case("keyEntryCases", "private-valid").GetProperty("input").GetString()!;
         Qf1.ParseKeyset("QUONFIG_KEYSET_X", ",, " + good + " ,\n, not-a-key", out var error).Should().BeNull();
-        error!.Message.Should().Be("qf1 keyset_invalid: QUONFIG_KEYSET_X entry 2 is not a qf1 private key");
+        error!.Message.Should().Be("qf1 keyset_invalid: QUONFIG_KEYSET_X entry 2 is not a qf1 or qf2 private key");
     }
 
     [Theory]

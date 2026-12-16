@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+### Added
+
+- **Reads qf2 secrets** (qfg-71so0.8; `project/plans/secrets-qf2-spec.md`). A `qf2:` value (the
+  X-Wing KEM: X25519 together with ML-KEM-768, then HKDF-SHA256 and AES-256-GCM as qf1) decrypts
+  with a `qf2-priv-` entry from the keyset env var, which may hold qf1 and qf2 entries in any
+  order. Lookup is by keyset, format and fingerprint. No package is added and no runtime floor is
+  raised: ML-KEM-768, SHA3-256 and SHAKE256 come from `BouncyCastle.Cryptography`, already a
+  dependency for qf1, so qf2 works on .NET 8+, .NET Framework and every OS. A once-per-process
+  probe tries the primitives; if it fails, a qf2 value fails that read with the new class
+  `qf2 unsupported_runtime`, and qf1 values keep working. CI pins integration-test-data at
+  `v2026.12.16.3`, runs the generated qf2 eval suite (`--with=qf2`), and adds an `xwing` job that cross-checks the qf2 vectors against the BCL's
+  `MLKem` (.NET 10 on Alpine, OpenSSL 3.5).
+
+### Changed
+
+- **A malformed `qf2-priv-` entry now fails its keyset.** 3.0.0 skipped any `qf2-priv-` entry with
+  a warning as a later format; this release parses it, so a truncated or otherwise malformed
+  `qf2-priv-` paste makes the keyset `keyset_invalid` and fails its qf1 secrets too. Paste the
+  entry whole and check it with `qfg keyset status` before you upgrade. `qf3-priv-` and later are
+  still skipped with a warning.
+- A `qf2:` string that is not a valid qf2 value now fails `qf2 malformed` (it was
+  `qf1 unsupported_version`), and `qf1 keyset_invalid` text for a bad entry reads "is not a qf1 or
+  qf2 private key".
+
 ## 3.0.0 - 2026-12-14
 
 Major release (3.0.0, qfg-8seuf.29): the old `decryptWith` secret format is gone from the SDK, and
