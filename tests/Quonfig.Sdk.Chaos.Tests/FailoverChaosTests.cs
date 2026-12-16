@@ -314,11 +314,17 @@ public sealed class FailoverChaosTests
             catch (Exception ex) { _out.WriteLine("close failed: " + ex.Message); }
         }
 
-        int pass = 0;
+        int pass = 0, notApplicable = 0;
         var failures = new List<string>(chaosErrors);
         foreach (var s in states)
         {
-            if (s.Passed)
+            if (s.Timeline.NotApplicable)
+            {
+                // Rule 5. Unreachable today: this rig never passes a no-client view.
+                notApplicable++;
+                _out.WriteLine($"NOT_APPLICABLE  exp[{s.Idx}] within={s.Exp.WithinMs} hold={s.Exp.MustHoldForMs} after={s.Exp.AfterMs}: {s.Exp.AssertExpr} -- {s.Exp.NotApplicable?.Reason}");
+            }
+            else if (s.Passed)
             {
                 pass++;
                 _out.WriteLine($"PASS  exp[{s.Idx}] within={s.Exp.WithinMs} hold={s.Exp.MustHoldForMs} after={s.Exp.AfterMs}: {s.Exp.AssertExpr} (hit {s.HitAtMs}ms)");
@@ -329,7 +335,7 @@ public sealed class FailoverChaosTests
                 failures.Add($"exp[{s.Idx}] {s.Exp.AssertExpr} — last: {s.LastReason}");
             }
         }
-        _out.WriteLine($"scenario summary: {pass} passed, {failures.Count} failed " +
+        _out.WriteLine($"scenario summary: {pass} passed, {failures.Count} failed, {notApplicable} not applicable " +
             $"(ready={probe.Ready()}, held={probe.HeldGeneration()}, resolvedFrom={probe.ResolvedFrom()}, installs={probe.ConfigInstallCount()})");
 
         if (failures.Count > 0)

@@ -316,6 +316,11 @@ public sealed class ChaosTests
             while (DateTime.UtcNow < deadline)
             {
                 var elapsedMs = (long)(DateTime.UtcNow - baseline).TotalMilliseconds;
+                // Rule 5 runner view. sdk-net constructs the client (new Quonfig(opts)) before the
+                // InitAsync call, so the runner always holds a client object while init is
+                // pending: HasClient is always true and a not_applicable key is inert here, so the
+                // expectation is a real test.
+                var view = new RunnerView(HasClient: true, InitState: initTask is null ? null : probe.InitState());
                 bool allTerminal = true;
                 foreach (var s in states)
                 {
@@ -325,7 +330,7 @@ public sealed class ChaosTests
                         s.LastReason = r.Reason;
                         s.SkippedLeaves = r.SkippedLeaves;
                         return r.Outcome;
-                    });
+                    }, view);
                     if (!terminal) allTerminal = false;
                 }
                 if (allTerminal) break;
@@ -349,7 +354,7 @@ public sealed class ChaosTests
             TaskScheduler.UnobservedTaskException -= onUnobserved;
         }
 
-        int pass = 0, fail = 0, skipped = 0;
+        int pass = 0, fail = 0, skipped = 0, notApplicable = 0;
         var failures = new List<string>(chaosErrors);
         var skipLog = ChaosSkipLog.FromEnvironment();
         foreach (var s in states)
@@ -363,6 +368,13 @@ public sealed class ChaosTests
                 skipped++;
                 _out.WriteLine(
                     $"SKIP  exp[{s.Idx}] within={s.Exp.WithinMs}ms hold={s.Exp.MustHoldForMs}ms: {s.Exp.AssertExpr} — SKIPPED: {string.Join(" | ", s.SkippedLeaves.Select(n => n.Reason).Distinct())}");
+            }
+            else if (s.Timeline.NotApplicable)
+            {
+                // Rule 5: its own status, never PASS, never SKIPPED, printed with the YAML reason.
+                notApplicable++;
+                _out.WriteLine(
+                    $"NOT_APPLICABLE  exp[{s.Idx}] within={s.Exp.WithinMs}ms hold={s.Exp.MustHoldForMs}ms after={s.Exp.AfterMs}ms: {s.Exp.AssertExpr} -- when {s.Exp.NotApplicable?.When} ({s.Timeline.NotApplicableTicks} ticks): {s.Exp.NotApplicable?.Reason}");
             }
             else if (s.Passed)
             {
@@ -382,7 +394,7 @@ public sealed class ChaosTests
             }
         }
         _out.WriteLine(
-            $"scenario summary: {pass} passed, {fail} failed, {skipped} skipped, {chaosErrors.Count} chaos-event errors "
+            $"scenario summary: {pass} passed, {fail} failed, {skipped} skipped, {notApplicable} not applicable, {chaosErrors.Count} chaos-event errors "
             + $"(state={probe.ConnectionState()}, restartL1={probe.SdkMetric("quonfig_sdk_worker_restart_total", "layer", "1").Value}, "
             + $"attempts={probe.SdkMetric("quonfig_sse_connect_attempts_total").Value}, "
             + $"callbackErrors={probe.SdkMetric("quonfig_sdk_callback_errors_total").Value}, fallback={probe.FallbackPollerActive()}, "

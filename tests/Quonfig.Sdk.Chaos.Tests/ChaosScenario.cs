@@ -100,5 +100,18 @@ internal sealed class ChaosScenario
         // (chaos README "Timeline rules" rule 1). Default 0.
         public int AfterMs { get; set; }
         public string AssertExpr { get; set; } = string.Empty;
+        // Optional runner state in which the expectation cannot be evaluated (chaos README
+        // "Timeline rules" rule 5). Null when the YAML does not declare it.
+        public NotApplicableSpec? NotApplicable { get; set; }
+    }
+
+    /// <summary><c>not_applicable: {when, reason}</c> on an expectation (rule 5).</summary>
+    internal sealed class NotApplicableSpec
+    {
+        /// <summary>The only value today.</summary>
+        public const string NoClientObjectWhileInitPending = "no_client_object_while_init_pending";
+
+        public string When { get; set; } = string.Empty;
+        public string Reason { get; set; } = string.Empty;
     }
 }
