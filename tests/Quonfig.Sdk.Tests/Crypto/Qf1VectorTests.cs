@@ -171,17 +171,8 @@ public sealed class Qf1VectorTests
 
         plaintext.Should().BeNull();
         error.Should().NotBeNull();
-        if (name == "version-qf2")
-        {
-            // OPEN (qf2 spec 16 item 7): "qf2" + the rest of a qf1 string expects
-            // unsupported_version from a qf1-only reader. This reader reads qf2, so the value takes
-            // the qf2 path (spec 8), where its 64-byte payload is below 1136 bytes: malformed, as
-            // the Go reference gives. It still fails, reads no env and leaks nothing.
-            expected = Qf1Error.Malformed;
-            error!.Message.Should().StartWith("qf2 malformed: ");
-        }
         error!.Class.Should().Be(expected, v.GetProperty("note").GetString());
-        if (name != "version-qf2") error.Message.Should().StartWith("qf1 " + expected + ": ");
+        error.Message.Should().StartWith("qf1 " + expected + ": ");
 
         // Parse failures read no env at all; otherwise only the keyset named by the value.
         if (expected is Qf1Error.Malformed or Qf1Error.UnsupportedVersion or Qf1Error.InvalidKeysetName)

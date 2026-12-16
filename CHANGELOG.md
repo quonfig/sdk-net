@@ -12,7 +12,7 @@
   dependency for qf1, so qf2 works on .NET 8+, .NET Framework and every OS. A once-per-process
   probe tries the primitives; if it fails, a qf2 value fails that read with the new class
   `qf2 unsupported_runtime`, and qf1 values keep working. CI pins integration-test-data at
-  `v2026.12.16.1` and adds an `xwing` job that cross-checks the qf2 vectors against the BCL's
+  `v2026.12.16.3`, runs the generated qf2 eval suite (`--with=qf2`), and adds an `xwing` job that cross-checks the qf2 vectors against the BCL's
   `MLKem` (.NET 10 on Alpine, OpenSSL 3.5).
 
 ### Changed

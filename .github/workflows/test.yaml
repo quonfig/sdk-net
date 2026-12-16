@@ -27,7 +27,7 @@ jobs:
           # Pinned to a tag (not main) so a typo in shared YAML can't
           # break every SDK's CI at once. Bump to a newer tag when
           # adopting new test cases. See integration-test-data/RELEASING.md.
-          ref: v2026.12.16.1  # qfg-71so0.8: qf2 vectors (tests/secrets/qf2-vectors.json); qf1 future-entry stand-in is now qf3
+          ref: v2026.12.16.3  # qfg-71so0.8: qf2 vectors + dotnet --with=qf2 generator; qf1 future-version vector is now version-qf3
 
       # Unit, release, chaos and failover-chaos must run against one ITD tag (qfg-6vno.7):
       # a chaos pin that trails the unit pin runs chaos against an older contract.
@@ -56,13 +56,13 @@ jobs:
         if: matrix.tfm == 'net8.0' && runner.os == 'Linux'
         working-directory: sdk-net
         run: |
-          (cd ../integration-test-data/generators && npm ci && npm run generate -- --target=dotnet)
+          (cd ../integration-test-data/generators && npm ci && npm run generate -- --target=dotnet --with=qf2)
           # status, not only diff: a case file added or removed in the tag shows up as an
           # untracked or deleted file, which `git diff` alone does not report.
           if [ -n "$(git status --porcelain -- tests/Quonfig.Sdk.Tests/Integration/)" ]; then
             git status --short -- tests/Quonfig.Sdk.Tests/Integration/
             git diff --stat -- tests/Quonfig.Sdk.Tests/Integration/
-            echo "::error::Generated integration tests are out of sync with integration-test-data. Run 'npm run generate -- --target=dotnet' in integration-test-data/generators and commit the result."
+            echo "::error::Generated integration tests are out of sync with integration-test-data. Run 'npm run generate -- --target=dotnet --with=qf2' in integration-test-data/generators and commit the result."
             exit 1
           fi
 
@@ -154,7 +154,7 @@ jobs:
         with:
           repository: quonfig/integration-test-data
           path: integration-test-data
-          ref: v2026.12.16.1  # qfg-71so0.8: qf2 vectors (tests/secrets/qf2-vectors.json); qf1 future-entry stand-in is now qf3
+          ref: v2026.12.16.3  # qfg-71so0.8: qf2 vectors + dotnet --with=qf2 generator; qf1 future-version vector is now version-qf3
 
       - name: Setup .NET 8
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73  # v4

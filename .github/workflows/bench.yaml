@@ -52,7 +52,7 @@ jobs:
           path: integration-test-data
           # One ITD tag per repo: keep this equal to test.yaml, release.yaml, chaos.yaml and
           # failover-chaos.yaml (scripts/check-itd-refs.sh, run by test.yaml, enforces it).
-          ref: v2026.12.16.1  # qfg-71so0.8: qf2 vectors (tests/secrets/qf2-vectors.json); qf1 future-entry stand-in is now qf3
+          ref: v2026.12.16.3  # qfg-71so0.8: qf2 vectors + dotnet --with=qf2 generator; qf1 future-version vector is now version-qf3
 
       - name: Record SDK version
         id: meta
