@@ -63,16 +63,20 @@ internal static class Qf1Vectors
         return sb.ToString();
     }
 
-    private static JsonDocument Load()
+    private static JsonDocument Load() => LoadSecretsFile("qf1-vectors.json");
+
+    // Walks up from the test binaries (never [CallerFilePath]: CI builds map source paths) to the
+    // integration-test-data checkout and reads tests/secrets/<fileName>.
+    internal static JsonDocument LoadSecretsFile(string fileName)
     {
         var dir = AppContext.BaseDirectory;
         for (int i = 0; i < 12 && dir is not null; i++)
         {
-            var candidate = Path.Combine(dir, "integration-test-data", "tests", "secrets", "qf1-vectors.json");
+            var candidate = Path.Combine(dir, "integration-test-data", "tests", "secrets", fileName);
             if (File.Exists(candidate)) return JsonDocument.Parse(File.ReadAllBytes(candidate));
             dir = Path.GetDirectoryName(dir.TrimEnd(Path.DirectorySeparatorChar));
         }
         throw new FileNotFoundException(
-            "qf1-vectors.json not found: check out integration-test-data next to sdk-net (CI does)");
+            fileName + " not found: check out integration-test-data next to sdk-net (CI does)");
     }
 }
