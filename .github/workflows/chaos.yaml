@@ -69,7 +69,7 @@ jobs:
           # Pinned so the chaos gate moves only when the scenarios are deliberately rev'd. Keep it
           # equal to test.yaml's unit pin and failover-chaos.yaml (one ITD tag per repo,
           # qfg-goi1.1.5).
-          ref: v2026.12.10  # qfg-8seuf.29: drops decryptWith cases, adds qf1 future-entry vectors and pre-ready getter cases
+          ref: v2026.12.16.1  # qfg-71so0.8: qf2 vectors (tests/secrets/qf2-vectors.json); qf1 future-entry stand-in is now qf3
 
       - name: Checkout api-delivery
         # api-delivery is private; the default GITHUB_TOKEN cannot read it. A

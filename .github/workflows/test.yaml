@@ -27,7 +27,7 @@ jobs:
           # Pinned to a tag (not main) so a typo in shared YAML can't
           # break every SDK's CI at once. Bump to a newer tag when
           # adopting new test cases. See integration-test-data/RELEASING.md.
-          ref: v2026.12.10  # qfg-8seuf.29: drops decryptWith cases, adds qf1 future-entry vectors and pre-ready getter cases
+          ref: v2026.12.16.1  # qfg-71so0.8: qf2 vectors (tests/secrets/qf2-vectors.json); qf1 future-entry stand-in is now qf3
 
       # Unit, release, chaos and failover-chaos must run against one ITD tag (qfg-6vno.7):
       # a chaos pin that trails the unit pin runs chaos against an older contract.
@@ -131,5 +131,55 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v4
         with:
           name: test-results-${{ matrix.os }}-${{ matrix.tfm }}
+          path: sdk-net/tests/**/TestResults/*.trx
+          if-no-files-found: ignore
+
+  # qf2 secrets on a runtime that CAN perform X-Wing (qf2 spec 9.4). The matrix above runs .NET 8
+  # and .NET Framework, where the probe says no (unsupported_runtime) and the qf2 vectors run only
+  # on the test-only BouncyCastle primitives. Here the same net8.0 test build runs on the .NET 10
+  # runtime of an Alpine image whose OpenSSL (3.5) has ML-KEM, so every qf2 vector also runs on the
+  # SDK's own BCL path; QUONFIG_TEST_REQUIRE_XWING=1 makes a probe that says no a failure, not a
+  # skip. The tests run in `docker run`, not a job container: JavaScript actions cannot run in an
+  # Alpine (musl) container. Image pinned by digest; bump it with the ITD/actions pins.
+  xwing:
+    name: Test qf2 X-Wing (.NET 10, OpenSSL 3.5)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout sdk-net
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v4
+        with:
+          path: sdk-net
+
+      - name: Checkout integration-test-data
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v4
+        with:
+          repository: quonfig/integration-test-data
+          path: integration-test-data
+          ref: v2026.12.16.1  # qfg-71so0.8: qf2 vectors (tests/secrets/qf2-vectors.json); qf1 future-entry stand-in is now qf3
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73  # v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Build (net8.0)
+        working-directory: sdk-net
+        run: dotnet build tests/Quonfig.Sdk.Tests/Quonfig.Sdk.Tests.csproj --configuration Release --framework net8.0
+
+      - name: Test on .NET 10 with ML-KEM (Alpine, OpenSSL 3.5)
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:/w" -w /tmp \
+            -e DOTNET_ROLL_FORWARD=Major -e QUONFIG_TEST_REQUIRE_XWING=1 \
+            -e DOTNET_CLI_TELEMETRY_OPTOUT=1 -e DOTNET_NOLOGO=1 \
+            mcr.microsoft.com/dotnet/sdk:10.0-alpine@sha256:044eb0d119adb0b9f8a2a9ad039742d61aa70ff17a8e9d67648464250da0193e \
+            sh -c 'dotnet --list-runtimes && apk info -v 2>/dev/null | grep "^libcrypto3" && \
+              dotnet test /w/sdk-net/tests/Quonfig.Sdk.Tests/bin/Release/net8.0/Quonfig.Sdk.Tests.dll \
+                --logger "trx;LogFileName=/w/sdk-net/tests/TestResults/xwing.trx"'
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v4
+        with:
+          name: test-results-xwing
           path: sdk-net/tests/**/TestResults/*.trx
           if-no-files-found: ignore
