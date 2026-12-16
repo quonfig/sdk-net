@@ -89,26 +89,40 @@ same tree `GetJson` returns. A stored value a typed getter rejects (for example 
 returns a `null` value with `Reason = Error` and `ErrorCode = FlagNotFound`, and an unset or
 malformed ENV_VAR or a decryption failure returns `null` with the error code a typed getter reports.
 
-## Secrets (qf1)
+## Secrets (qf1 and qf2)
 
-A secret is a document in the workspace's `secrets/` directory. Each value is an encrypted `qf1:`
-string (X25519 + HKDF-SHA256 + AES-256-GCM) addressed to one public key of a named keyset. You
-read it with `GetString` like any other config; the SDK decrypts it on each read.
+A secret is a document in the workspace's `secrets/` directory. Each value is an encrypted string
+addressed to one public key of a named keyset: `qf1:` (X25519 + HKDF-SHA256 + AES-256-GCM) or
+`qf2:`, the post-quantum format (the X-Wing KEM, X25519 together with ML-KEM-768, then the same
+HKDF and AES-256-GCM). You read it with `GetString` like any other config; the SDK decrypts it on
+each read, whichever format it is in.
 
 - **Keys come from env vars named by the keyset.** A value encrypted to keyset
   `QUONFIG_KEYSET_PROD` is opened with the private key entries in the env var
-  `QUONFIG_KEYSET_PROD` (a comma-separated list of `qf1-priv-...` entries; spaces, tabs and
-  newlines around entries are ignored). An entry that is a private key of a later format
-  (`qf2-priv-...`, `qf3-priv-...`, any `qfN-priv-` with N above 1) is skipped with one warning
+  `QUONFIG_KEYSET_PROD` (a comma-separated list of `qf1-priv-...` and `qf2-priv-...` entries in
+  any order; spaces, tabs and newlines around entries are ignored). An entry that is a private key
+  of a later format (`qf3-priv-...`, any `qfN-priv-` with N above 2) is skipped with one warning
   naming the keyset, the entry's position and its version, so you can add a newer key next to
-  your qf1 keys before every service reads it (from 3.0.0). Names must match `QUONFIG_KEYSET` or
+  your keys before every service reads it. Names must match `QUONFIG_KEYSET` or
   `QUONFIG_KEYSET_<A-Z0-9>...`; the SDK never reads any other variable for a secret. The SDK
   reads env vars through `QuonfigOptions.EnvLookup` when you set it.
 - **A missing or wrong key fails that read only.** Startup, config updates and every other key
   are unaffected. The read behaves like any other failed read: your `defaultValue`, or
   `QuonfigDecryptionException` with no default under `OnNoDefault.Throw`. The message is
-  `config "<key>": qf1 <class>: ...` (for example `keyset_missing`, `key_not_held`) and names
-  keysets and key fingerprints only, never key material or the value.
+  `config "<key>": qf1 <class>: ...` or `qf2 <class>: ...` (for example `keyset_missing`,
+  `key_not_held`) and names keysets and key fingerprints only, never key material or the value.
+- **qf2 needs a runtime with ML-KEM.** The SDK reads qf2 with the .NET base class library only (no
+  extra package): `System.Security.Cryptography.MLKem` (.NET 10 or later) plus SHA3-256 and
+  SHAKE256, on a platform whose crypto library has ML-KEM-768: Linux with OpenSSL 3.5 or later
+  (for example Alpine 3.22+, Debian 13), or Windows with ML-KEM in CNG. It checks once per process
+  by trying the primitives. Where they are missing (.NET 8 or 9, .NET Framework, macOS, Linux with
+  OpenSSL 3.0 such as Ubuntu 24.04) a qf2 secret fails that read only, with
+  `qf2 unsupported_runtime: ...` naming what is missing; qf1 secrets keep working, and a
+  `qf2-priv-` entry in the env var is still checked for form but otherwise ignored.
+- **Before you put a `qf2-priv-` entry in an env var, paste it whole.** From the release that reads
+  qf2, a malformed `qf2-priv-` entry (for example a truncated paste) makes the whole keyset
+  `keyset_invalid`, failing its qf1 secrets too; 3.0.0 skipped such an entry with a warning. Check
+  with `qfg keyset status` on a machine that has it.
 - **Secrets are strings.** A non-string getter (`GetInt`, `GetBool`, ...) on a secret is a type
   mismatch and never shows the value.
 - **Telemetry** reports a secret evaluation with type `secret` and the value redacted
@@ -120,6 +134,10 @@ read it with `GetString` like any other config; the SDK decrypts it on each read
   `qf1:...` string as the value, and in datadir mode it never reads `secrets/`, so a key that
   exists only in `secrets/` is missing and a key that also has a `configs/` copy serves that old
   copy. Upgrade every service that reads a secret before you rely on it.
+- **Minimum SDK version for qf2: the first release after 3.0.0.** 3.0.0 fails a `qf2:` value with
+  `qf1 unsupported_version`; 2.x also fails every secret on a keyset whose env var holds a
+  `qf2-priv-` entry. Before a keyset is rotated to a qf2 key, every service that reads it must run
+  the qf2-reading release on a runtime that has ML-KEM (above).
 
 ## Startup failure (`InitTimeout` / `OnInitFailure`)
 
@@ -254,7 +272,10 @@ appropriate host is chosen per cell in `.github/workflows/test.yaml`.
 
 `Quonfig.Sdk` depends on `BouncyCastle.Cryptography` on both targets: X25519 for secrets is not in
 the .NET base class library. On `netstandard2.0` it also provides AES-GCM; `net8.0` uses the BCL's
-`AesGcm`.
+`AesGcm`. qf2's ML-KEM-768, SHA3-256 and SHAKE256 come from the BCL only (`MLKem` is reached by
+reflection, since the library targets net8.0). The qf2 vector tests also run on a test-only
+BouncyCastle primitive set, so the composition is checked on every runner; the `xwing` CI job runs
+them on the SDK's own BCL path (.NET 10, Alpine, OpenSSL 3.5).
 
 ## Layout
 
