@@ -200,7 +200,7 @@ internal static class ChaosYamlLoader
     // ITD than it implements fails loudly instead of silently dropping a timing field.
     private static readonly HashSet<string> ExpectationKeys = new(StringComparer.Ordinal)
     {
-        "within_ms", "assert", "must_hold_for_ms", "after_ms",
+        "within_ms", "assert", "must_hold_for_ms", "after_ms", "not_applicable",
     };
 
     private static List<ChaosScenario.Expectation> ParseExpectations(YamlNode? raw)
@@ -216,7 +216,7 @@ internal static class ChaosYamlLoader
                 if (!ExpectationKeys.Contains(key))
                 {
                     throw new InvalidDataException(
-                        $"chaos YAML: unknown expectation key \"{key}\" (allowed: within_ms, assert, must_hold_for_ms, after_ms)");
+                        $"chaos YAML: unknown expectation key \"{key}\" (allowed: within_ms, assert, must_hold_for_ms, after_ms, not_applicable)");
                 }
             }
             list.Add(new ChaosScenario.Expectation
@@ -225,9 +225,40 @@ internal static class ChaosYamlLoader
                 MustHoldForMs = AsInt(Lookup(em, "must_hold_for_ms"), 0),
                 AfterMs = AsInt(Lookup(em, "after_ms"), 0),
                 AssertExpr = AsString(Lookup(em, "assert")) ?? string.Empty,
+                NotApplicable = Lookup(em, "not_applicable") is { } na ? ParseNotApplicable(na) : null,
             });
         }
         return list;
+    }
+
+    // Rule 5, exactly as the schema: an object with required 'when' (enum) and 'reason'
+    // (non-empty, not all whitespace) and no other keys.
+    private static ChaosScenario.NotApplicableSpec ParseNotApplicable(YamlNode node)
+    {
+        if (node is not YamlMappingNode m)
+        {
+            throw new InvalidDataException("chaos YAML: not_applicable must be a mapping with 'when' and 'reason'");
+        }
+        foreach (var k in m.Children.Keys)
+        {
+            var key = (k as YamlScalarNode)?.Value ?? k.ToString();
+            if (key != "when" && key != "reason")
+            {
+                throw new InvalidDataException($"chaos YAML: not_applicable has unknown key \"{key}\" (allowed: when, reason)");
+            }
+        }
+        var when = Lookup(m, "when") is YamlScalarNode ws ? ws.Value : null;
+        if (when != ChaosScenario.NotApplicableSpec.NoClientObjectWhileInitPending)
+        {
+            throw new InvalidDataException(
+                $"chaos YAML: not_applicable 'when' must be {ChaosScenario.NotApplicableSpec.NoClientObjectWhileInitPending} (got \"{when ?? "(missing)"}\")");
+        }
+        var reason = Lookup(m, "reason") is YamlScalarNode rs ? rs.Value : null;
+        if (string.IsNullOrWhiteSpace(reason))
+        {
+            throw new InvalidDataException("chaos YAML: not_applicable needs a non-empty 'reason'");
+        }
+        return new ChaosScenario.NotApplicableSpec { When = when, Reason = reason };
     }
 
     private static Dictionary<string, object?> ToDictionary(YamlMappingNode m)

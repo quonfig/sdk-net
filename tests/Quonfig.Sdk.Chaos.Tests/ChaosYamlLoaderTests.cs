@@ -137,6 +137,65 @@ tests:
         Assert.Contains("not_before_ms", ex.Message);
     }
 
+    private const string NaYamlHead = @"
+function: init_failure
+tests:
+  - name: ""na""
+    expectations:
+      - within_ms: 5000
+        assert: ""client.initState() == 'pending'""
+        not_applicable:
+";
+
+    [Fact]
+    public void ParsesNotApplicable()
+    {
+        // chaos README "Timeline rules" rule 5 (ITD v2026.12.14).
+        var s = ChaosYamlLoader.LoadString(NaYamlHead + @"          when: no_client_object_while_init_pending
+          reason: ""the constructor is the init call""
+");
+        var na = s.Tests[0].Expectations[0].NotApplicable;
+        Assert.NotNull(na);
+        Assert.Equal("no_client_object_while_init_pending", na!.When);
+        Assert.Equal("the constructor is the init call", na.Reason);
+    }
+
+    [Fact]
+    public void ExpectationWithoutNotApplicableHasNone()
+    {
+        var s = ChaosYamlLoader.LoadString(@"
+function: f
+tests:
+  - name: ""plain""
+    expectations:
+      - within_ms: 5000
+        assert: ""client.ready() == true""
+");
+        Assert.Null(s.Tests[0].Expectations[0].NotApplicable);
+    }
+
+    [Theory]
+    [InlineData("missing reason", "          when: no_client_object_while_init_pending\n")]
+    [InlineData("missing when", "          reason: \"r\"\n")]
+    [InlineData("empty reason", "          when: no_client_object_while_init_pending\n          reason: \"\"\n")]
+    [InlineData("blank reason", "          when: no_client_object_while_init_pending\n          reason: \"   \"\n")]
+    [InlineData("unknown when", "          when: something_else\n          reason: \"r\"\n")]
+    [InlineData("extra key", "          when: no_client_object_while_init_pending\n          reason: \"r\"\n          extra: 1\n")]
+    public void RejectsInvalidNotApplicable(string label, string body)
+    {
+        var ex = Assert.Throws<System.IO.InvalidDataException>(() => ChaosYamlLoader.LoadString(NaYamlHead + body));
+        Assert.Contains("not_applicable", ex.Message);
+        Assert.False(string.IsNullOrEmpty(label));
+    }
+
+    [Fact]
+    public void RejectsNotApplicableThatIsNotAMapping()
+    {
+        var yaml = NaYamlHead.TrimEnd('\n', '\r') + " no_client_object_while_init_pending\n";
+        var ex = Assert.Throws<System.IO.InvalidDataException>(() => ChaosYamlLoader.LoadString(yaml));
+        Assert.Contains("not_applicable", ex.Message);
+    }
+
     [Fact]
     public void LoadsEveryRealScenarioWithExpectations()
     {
