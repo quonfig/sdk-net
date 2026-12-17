@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 3.1.0 - 2026-12-17
+
 ### Added
 
 - **Reads qf2 secrets** (qfg-71so0.8; `project/plans/secrets-qf2-spec.md`). A `qf2:` value (the
