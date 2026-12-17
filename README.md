@@ -21,7 +21,7 @@ dotnet add package Quonfig.Sdk.Serilog
 Or via `<PackageReference>`:
 
 ```xml
-<PackageReference Include="Quonfig.Sdk" Version="3.0.0" />
+<PackageReference Include="Quonfig.Sdk" Version="3.1.0" />
 ```
 
 ## Packages
@@ -118,8 +118,8 @@ each read, whichever format it is in.
   trying the primitives; if that ever fails (for example an app that forces an older BouncyCastle
   without ML-KEM), a qf2 secret fails that read only, with `qf2 unsupported_runtime: ...` naming
   what is missing, and qf1 secrets keep working.
-- **Before you put a `qf2-priv-` entry in an env var, paste it whole.** From the release that reads
-  qf2, a malformed `qf2-priv-` entry (for example a truncated paste) makes the whole keyset
+- **Before you put a `qf2-priv-` entry in an env var, paste it whole.** From 3.1.0, a
+  malformed `qf2-priv-` entry (for example a truncated paste) makes the whole keyset
   `keyset_invalid`, failing its qf1 secrets too; 3.0.0 skipped such an entry with a warning. Check
   with `qfg keyset status` on a machine that has it.
 - **Secrets are strings.** A non-string getter (`GetInt`, `GetBool`, ...) on a secret is a type
@@ -133,10 +133,9 @@ each read, whichever format it is in.
   `qf1:...` string as the value, and in datadir mode it never reads `secrets/`, so a key that
   exists only in `secrets/` is missing and a key that also has a `configs/` copy serves that old
   copy. Upgrade every service that reads a secret before you rely on it.
-- **Minimum SDK version for qf2: the first release after 3.0.0.** 3.0.0 fails a `qf2:` value with
-  `qf1 unsupported_version`; 2.x also fails every secret on a keyset whose env var holds a
-  `qf2-priv-` entry. Before a keyset is rotated to a qf2 key, every service that reads it must run
-  the qf2-reading release.
+- **Minimum SDK version for qf2: 3.1.0.** 3.0.0 fails a `qf2:` value with `qf1 unsupported_version`;
+  2.x also fails every secret on a keyset whose env var holds a `qf2-priv-` entry. Before a keyset
+  is rotated to a qf2 key, every service that reads it must run 3.1.0 or newer.
 
 ## Startup failure (`InitTimeout` / `OnInitFailure`)
 
